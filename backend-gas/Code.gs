@@ -76,6 +76,8 @@ function routeAction(action, payload) {
       return handleGetStorageStatus(payload);
     case 'CHECK_UPDATES':
       return handleCheckUpdates(payload);
+    case 'GET_AUDIT_LOGS':
+      return handleGetAuditLogs(payload);
     default:
       return { status: 'error', code: 'UNKNOWN_ACTION', message: 'Action tidak dikenali: ' + action };
   }

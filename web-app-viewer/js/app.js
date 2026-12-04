@@ -182,6 +182,24 @@ const App = {
         return;
       }
 
+      const webUploadModal = document.getElementById('web-upload-modal');
+      if (webUploadModal && !webUploadModal.classList.contains('hidden')) {
+        webUploadModal.classList.add('hidden');
+        return;
+      }
+
+      const auditModal = document.getElementById('audit-logs-modal');
+      if (auditModal && !auditModal.classList.contains('hidden')) {
+        auditModal.classList.add('hidden');
+        return;
+      }
+
+      const mapModal = document.getElementById('map-view-modal');
+      if (mapModal && !mapModal.classList.contains('hidden')) {
+        this.closePhotoMapModal();
+        return;
+      }
+
       if (this.currentSubFolder) {
         this.currentSubFolder = null;
         this.photos = [];
@@ -998,9 +1016,11 @@ const App = {
 
   async onBatchJpg() {
     const statusEl = document.getElementById('export-status');
+    const withWatermark = Boolean(document.getElementById('chk-export-watermark')?.checked);
     await ExportEngine.downloadBatchJpg(
       this.getSelectedPhotos(),
-      (msg) => { statusEl.textContent = msg; }
+      (msg) => { statusEl.textContent = msg; },
+      withWatermark
     );
   },
 
@@ -1016,12 +1036,206 @@ const App = {
 
   async onBatchPdf() {
     const statusEl = document.getElementById('export-status');
+    const withWatermark = Boolean(document.getElementById('chk-export-watermark')?.checked);
     await ExportEngine.generatePdfReport(
       this.getSelectedPhotos(),
       this.currentProject?.projectName,
       this.currentSubFolder?.subName,
-      (msg) => { statusEl.textContent = msg; }
+      (msg) => { statusEl.textContent = msg; },
+      withWatermark
     );
+  },
+
+  // ========================
+  // UPLOAD FOTO DARI WEB (ADMIN)
+  // ========================
+  openWebUploadModal() {
+    const modal = document.getElementById('web-upload-modal');
+    if (!modal) return;
+    const dl = document.getElementById('web-upload-project-list');
+    if (dl) {
+      dl.innerHTML = (this.allProjects || [])
+        .map((p) => `<option value="${String(p.projectName || '').replace(/"/g, '&quot;')}"></option>`)
+        .join('');
+    }
+    const projInput = document.getElementById('web-upload-project');
+    if (projInput && this.currentProject?.projectName) {
+      projInput.value = this.currentProject.projectName;
+    }
+    const dateInput = document.getElementById('web-upload-date');
+    if (dateInput && !dateInput.value) {
+      const nowWib = new Date(Date.now() + 7 * 3600 * 1000);
+      dateInput.value = nowWib.toISOString().slice(0, 10);
+    }
+    document.getElementById('web-upload-progress-wrap')?.classList.add('hidden');
+    modal.classList.remove('hidden');
+    this.pushHistoryState('modal');
+  },
+
+  closeWebUploadModal() {
+    document.getElementById('web-upload-modal')?.classList.add('hidden');
+  },
+
+  fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || '');
+        const idx = res.indexOf(',');
+        resolve(idx !== -1 ? res.slice(idx + 1) : res);
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  },
+
+  async startWebUpload() {
+    const projectName = (document.getElementById('web-upload-project')?.value || '').trim();
+    const dateIso = (document.getElementById('web-upload-date')?.value || '').trim();
+    const note = (document.getElementById('web-upload-note')?.value || '').trim();
+    const filesInput = document.getElementById('web-upload-files');
+    const files = Array.from(filesInput?.files || []);
+
+    if (!projectName) {
+      UiFeedback.toast('Nama proyek wajib diisi.', 'warning');
+      return;
+    }
+    if (!files.length) {
+      UiFeedback.toast('Pilih minimal 1 foto terlebih dahulu.', 'warning');
+      return;
+    }
+
+    const dateDmy = dateIso && /^\d{4}-\d{2}-\d{2}$/.test(dateIso)
+      ? dateIso.split('-').reverse().join('-')
+      : '';
+    const subFolderName = [dateDmy, note].filter(Boolean).join(' ').trim() || 'Upload Web';
+
+    const btn = document.getElementById('btn-start-web-upload');
+    const wrap = document.getElementById('web-upload-progress-wrap');
+    const statusEl = document.getElementById('web-upload-status');
+    const barEl = document.getElementById('web-upload-bar');
+
+    if (btn) btn.disabled = true;
+    wrap?.classList.remove('hidden');
+
+    let okCount = 0;
+    let skipCount = 0;
+    let errMsg = '';
+
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const pct = Math.round((i / files.length) * 100);
+      if (statusEl) statusEl.textContent = `⏳ Mengunggah ${i + 1}/${files.length}: ${f.name}...`;
+      if (barEl) barEl.style.width = `${Math.max(5, pct)}%`;
+
+      try {
+        const base64Data = await this.fileToBase64(f);
+        const res = await callGasApi('UPLOAD_PHOTO_RAW', {
+          projectName,
+          subFolderName,
+          fileName: f.name,
+          fileSize: f.size,
+          mimeType: f.type || 'image/jpeg',
+          base64Data,
+          _silent: true
+        });
+        if (res.status === 'success') okCount++;
+        else if (res.status === 'skipped_duplicate') skipCount++;
+        else {
+          errMsg = res.message || 'Gagal upload ke server.';
+          break;
+        }
+      } catch (err) {
+        errMsg = err?.message || 'Gangguan jaringan saat upload.';
+        break;
+      }
+    }
+
+    if (barEl) barEl.style.width = '100%';
+    if (btn) btn.disabled = false;
+
+    if (errMsg) {
+      if (statusEl) statusEl.textContent = `⚠️ ${errMsg}`;
+      await UiFeedback.alert(errMsg, 'Upload Terhenti');
+    } else {
+      const doneText = `✅ Selesai! ${okCount} foto masuk Cloud` + (skipCount ? ` (${skipCount} duplikat dilewati)` : '');
+      if (statusEl) statusEl.textContent = doneText;
+      if (filesInput) filesInput.value = '';
+      if (document.getElementById('web-upload-note')) document.getElementById('web-upload-note').value = '';
+      UiFeedback.toast(doneText, 'success');
+      this.closeWebUploadModal();
+      await this.loadProjects(false);
+      await this.loadStorageStatus();
+    }
+  },
+
+  // ========================
+  // PETA SEBARAN FOTO (LEAFLET / OPENSTREETMAP)
+  // ========================
+  openPhotoMapModal() {
+    if (typeof L === 'undefined') {
+      UiFeedback.toast('Library peta Leaflet belum termuat.', 'warning');
+      return;
+    }
+    const gpsPhotos = (this.photos || []).filter((p) => p.gps && typeof p.gps.lat === 'number' && typeof p.gps.lng === 'number');
+    if (!gpsPhotos.length) {
+      UiFeedback.toast('Buka folder foto yang memiliki titik GPS terlebih dahulu.', 'warning');
+      return;
+    }
+
+    const modal = document.getElementById('map-view-modal');
+    const subEl = document.getElementById('map-view-subtitle');
+    if (subEl) {
+      subEl.textContent = `${this.currentProject?.projectName || ''} › ${this.currentSubFolder?.subName || ''} (${gpsPhotos.length} titik GPS)`;
+    }
+    modal?.classList.remove('hidden');
+    this.pushHistoryState('modal');
+
+    setTimeout(() => {
+      if (this._leafletMap) {
+        this._leafletMap.remove();
+        this._leafletMap = null;
+      }
+      const map = L.map('photo-map-canvas');
+      this._leafletMap = map;
+
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap'
+      }).addTo(map);
+
+      const bounds = [];
+      gpsPhotos.forEach((p) => {
+        const idx = this.photos.findIndex((item) => item.id === p.id);
+        const latlng = [p.gps.lat, p.gps.lng];
+        bounds.push(latlng);
+        const safeName = String(p.name || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const popupHtml = `
+          <div style="min-width:170px">
+            <img src="${p.thumbnailUrl || p.previewUrl}" style="width:100%;height:100px;object-fit:cover;border-radius:8px;margin-bottom:6px">
+            <div style="font-weight:700;font-size:12px;margin-bottom:2px">${safeName}</div>
+            <div style="font-size:11px;color:#64748b;margin-bottom:6px">${p.takenTime || '-'}</div>
+            <button onclick="App.closePhotoMapModal(); LightboxWorkstation.open(App.photos, ${idx})" style="width:100%;padding:5px 8px;border-radius:6px;background:#f59e0b;color:#0f172a;font-weight:700;font-size:11px;border:none;cursor:pointer">🔍 Buka Foto Besar</button>
+          </div>
+        `;
+        L.marker(latlng).addTo(map).bindPopup(popupHtml);
+      });
+
+      if (bounds.length === 1) {
+        map.setView(bounds[0], 17);
+      } else {
+        map.fitBounds(bounds, { padding: [36, 36] });
+      }
+      map.invalidateSize();
+    }, 120);
+  },
+
+  closePhotoMapModal() {
+    document.getElementById('map-view-modal')?.classList.add('hidden');
+    if (this._leafletMap) {
+      this._leafletMap.remove();
+      this._leafletMap = null;
+    }
   },
 
   onSplitCompare() {

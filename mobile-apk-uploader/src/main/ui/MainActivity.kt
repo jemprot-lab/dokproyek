@@ -15,6 +15,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
@@ -38,6 +39,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.kontraktor.dokproyek.uploader.services.RawFileStreamer
@@ -80,6 +82,31 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvStorageBanner: TextView
     private lateinit var btnRetryBox: Button
     private lateinit var btnUpload: Button
+    private var pendingCameraUri: Uri? = null
+
+    private val cameraLauncher = registerForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { saved ->
+        hideKeyboardAndClearFocus()
+        val uri = pendingCameraUri
+        pendingCameraUri = null
+        if (saved && uri != null) {
+            if (selectedUris.none { it.toString() == uri.toString() }) {
+                selectedUris.add(uri)
+                refreshSelectedPhotosUi()
+            }
+        }
+    }
+
+    private val cameraPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchDirectCamera()
+        } else {
+            Toast.makeText(this, "Izin kamera diperlukan untuk memotret langsung.", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -216,6 +243,51 @@ class MainActivity : AppCompatActivity() {
             val pct = prefs.getInt(UploadForegroundService.KEY_PERCENT, 0)
             btnUpload.isEnabled = false
             applyUploadUiState(msg, pct, isDone = false, hasErr = false)
+            return
+        }
+
+        // Pulihkan antrean foto offline (jika sebelumnya gagal karena sinyal putus & app sempat ditutup)
+        val offlinePrefs = getSharedPreferences(UploadForegroundService.PREFS_OFFLINE_QUEUE, Context.MODE_PRIVATE)
+        val savedUrisRaw = offlinePrefs.getString(UploadForegroundService.KEY_OFFLINE_URIS, null)
+        if (!savedUrisRaw.isNullOrBlank() && selectedUris.isEmpty()) {
+            val savedProj = offlinePrefs.getString(UploadForegroundService.KEY_OFFLINE_PROJECT, "") ?: ""
+            val savedSub = offlinePrefs.getString(UploadForegroundService.KEY_OFFLINE_SUBFOLDER, "") ?: ""
+            val uriList = savedUrisRaw.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+            if (uriList.isNotEmpty()) {
+                if (savedProj.isNotEmpty()) actvProject.setText(savedProj, false)
+                val dateMatch = Regex("""^(\d{2}-\d{2}-\d{4})(?:\s+(.*))?$""").find(savedSub.trim())
+                if (dateMatch != null) {
+                    etDate.setText(dateMatch.groupValues[1])
+                    etNote.setText(dateMatch.groupValues[2].trim())
+                } else if (savedSub.isNotEmpty()) {
+                    etNote.setText(savedSub)
+                }
+                uriList.forEach { selectedUris.add(Uri.parse(it)) }
+                updatePathBanner()
+                refreshSelectedPhotosUi()
+                applyUploadUiState(
+                    "📶 ${uriList.size} foto tertunda saat offline. Tekan KIRIM ULANG saat sinyal stabil.",
+                    0,
+                    isDone = true,
+                    hasErr = true
+                )
+            }
+        }
+    }
+
+    private fun launchDirectCamera() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            cameraPermLauncher.launch(Manifest.permission.CAMERA)
+            return
+        }
+        try {
+            val dir = getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: cacheDir
+            val file = java.io.File(dir, "PROYEK_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            pendingCameraUri = uri
+            cameraLauncher.launch(uri)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Gagal membuka kamera: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -438,17 +510,44 @@ class MainActivity : AppCompatActivity() {
         formCard.addView(tvPathBanner)
 
         btnPickGallery = Button(this).apply {
-            text = "🖼️ PILIH FOTO DARI GALERI"
-            textSize = 15f
+            text = "🖼️ GALERI"
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             isAllCaps = false
             minHeight = dp(52)
             background = roundedBg("#0F172A", 14f)
             setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(0, 0, dp(6), 0)
+            }
             setOnClickListener {
                 hideKeyboardAndClearFocus()
                 galleryLauncher.launch("image/*")
             }
+        }
+
+        val btnDirectCamera = Button(this).apply {
+            text = "📷 KAMERA"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            isAllCaps = false
+            minHeight = dp(52)
+            background = roundedBg("#0284C7", 14f)
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(dp(6), 0, 0, 0)
+            }
+            setOnClickListener {
+                hideKeyboardAndClearFocus()
+                launchDirectCamera()
+            }
+        }
+
+        val photoPickerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            addView(btnPickGallery)
+            addView(btnDirectCamera)
         }
 
         tvPhotoSummary = TextView(this).apply {
@@ -530,7 +629,7 @@ class MainActivity : AppCompatActivity() {
 
         root.addView(tvStorageBanner)
         root.addView(formCard)
-        root.addView(btnPickGallery)
+        root.addView(photoPickerRow)
         root.addView(tvPhotoSummary)
         root.addView(previewContainer)
 
@@ -596,7 +695,7 @@ class MainActivity : AppCompatActivity() {
 
         if (selectedUris.isEmpty()) {
             tvPhotoSummary.text = "Belum ada foto dipilih."
-            btnPickGallery.text = "🖼️ PILIH FOTO DARI GALERI"
+            btnPickGallery.text = "🖼️ GALERI"
             btnUpload.text = "🚀 KIRIM 0 FOTO"
             return
         }
@@ -676,7 +775,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         tvPhotoSummary.text = "Dipilih ${selectedUris.size} foto:\n📍 Lokasi Ada: $withGps foto\n⚠️ Tanpa Lokasi (Tetap Bisa Kirim): $noGps foto"
-        btnPickGallery.text = "➕ TAMBAH FOTO DARI GALERI"
+        btnPickGallery.text = "➕ GALERI"
         btnUpload.text = "🚀 KIRIM ${selectedUris.size} FOTO"
     }
 

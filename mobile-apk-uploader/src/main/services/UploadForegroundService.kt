@@ -35,6 +35,10 @@ class UploadForegroundService : Service() {
         const val KEY_PERCENT = "percent"
         const val KEY_PENDING_DONE_MSG = "pending_done_msg"
         const val KEY_PENDING_DONE_ERR = "pending_done_err"
+        const val PREFS_OFFLINE_QUEUE = "dokproyek_offline_queue"
+        const val KEY_OFFLINE_URIS = "offline_uris"
+        const val KEY_OFFLINE_PROJECT = "offline_project"
+        const val KEY_OFFLINE_SUBFOLDER = "offline_subfolder"
         const val ACTION_PROGRESS = "com.kontraktor.dokproyek.UPLOAD_PROGRESS"
         const val ACTION_REVOKED = "com.kontraktor.dokproyek.TOKEN_REVOKED"
         const val ACTION_QUOTA_BLOCKED = "com.kontraktor.dokproyek.QUOTA_BLOCKED"
@@ -83,6 +87,7 @@ class UploadForegroundService : Service() {
             var successCount = 0
             var skippedCount = 0
             var failedCount = 0
+            val failedUris = arrayListOf<String>()
             var lastServerError: String? = null
             val total = uriStrings.size
 
@@ -155,7 +160,16 @@ class UploadForegroundService : Service() {
                         delay(3000L * attempt)
                     }
                 }
-                if (!uploaded) failedCount++
+                if (!uploaded) {
+                    failedCount++
+                    failedUris.add(uriStrings[i])
+                }
+            }
+
+            if (failedUris.isNotEmpty() && lastServerError.isNullOrBlank()) {
+                saveOfflineQueue(projectName, subFolderName, failedUris)
+            } else if (failedCount == 0) {
+                clearOfflineQueue()
             }
 
             val finalMsg = if (failedCount == 0) {
@@ -164,7 +178,7 @@ class UploadForegroundService : Service() {
             } else if (!lastServerError.isNullOrBlank()) {
                 "⚠️ Gagal ($failedCount foto): $lastServerError"
             } else {
-                "⚠️ Sinyal lemah. $failedCount foto masih menunggu sinyal."
+                "⚠️ Sinyal lemah. $failedCount foto disimpan di antrean offline."
             }
 
             saveDoneState(finalMsg, hasErr = failedCount > 0)
@@ -257,6 +271,18 @@ class UploadForegroundService : Service() {
 
     private fun clearActiveState() {
         getSharedPreferences(PREFS_UPLOAD_STATE, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+
+    private fun saveOfflineQueue(project: String, subFolder: String, uris: List<String>) {
+        getSharedPreferences(PREFS_OFFLINE_QUEUE, Context.MODE_PRIVATE).edit()
+            .putString(KEY_OFFLINE_PROJECT, project)
+            .putString(KEY_OFFLINE_SUBFOLDER, subFolder)
+            .putString(KEY_OFFLINE_URIS, uris.joinToString("\n"))
+            .apply()
+    }
+
+    private fun clearOfflineQueue() {
+        getSharedPreferences(PREFS_OFFLINE_QUEUE, Context.MODE_PRIVATE).edit().clear().apply()
     }
 
     private fun broadcastStatus(msg: String, current: Int, total: Int, percent: Int, isDone: Boolean, hasNetworkError: Boolean) {

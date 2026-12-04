@@ -563,5 +563,55 @@ const AdminManager = {
     }
     await UiFeedback.alert(res.message || 'Gagal menghapus folder.', 'Gagal');
     return false;
+  },
+
+  async openAuditLogsModal() {
+    const modal = document.getElementById('audit-logs-modal');
+    if (modal) modal.classList.remove('hidden');
+    if (window.App && typeof window.App.pushHistoryState === 'function') {
+      window.App.pushHistoryState('modal');
+    }
+    await this.loadAuditLogs();
+  },
+
+  closeAuditLogsModal() {
+    document.getElementById('audit-logs-modal')?.classList.add('hidden');
+  },
+
+  async loadAuditLogs() {
+    const tbody = document.getElementById('audit-logs-tbody');
+    if (!tbody) return;
+    tbody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-slate-400">⏳ Memuat log aktivitas...</td></tr>';
+
+    const res = await callGasApi('GET_AUDIT_LOGS', { limit: 60 });
+    if (res.status !== 'success') {
+      tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-red-500">${res.message || 'Gagal memuat log.'}</td></tr>`;
+      return;
+    }
+
+    const logs = res.logs || [];
+    if (!logs.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-slate-400">Belum ada aktivitas tercatat.</td></tr>';
+      return;
+    }
+
+    const esc = (str) =>
+      String(str || '').replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+      }[ch]));
+
+    tbody.innerHTML = logs.map((l) => `
+      <tr class="border-b border-slate-100 hover:bg-slate-50">
+        <td class="p-2.5 font-mono-code text-[11px] text-slate-500 whitespace-nowrap">${esc(l.timestamp)}</td>
+        <td class="p-2.5 font-bold text-slate-900 whitespace-nowrap">${esc(l.actor)}</td>
+        <td class="p-2.5"><span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold text-[11px]">${esc(l.actionType)}</span></td>
+        <td class="p-2.5 text-slate-700 max-w-[180px] truncate" title="${esc(l.targetItems)}">${esc(l.targetItems)}</td>
+        <td class="p-2.5 text-slate-600">${esc(l.details)}</td>
+      </tr>
+    `).join('');
   }
 };

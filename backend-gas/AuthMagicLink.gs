@@ -443,6 +443,29 @@ function handleManageMagicLink(payload) {
 }
 
 /**
+ * Mengambil 60 aktivitas terbaru dari sheet Audit_Logs (khusus Admin Web App).
+ * Action: GET_AUDIT_LOGS
+ */
+function handleGetAuditLogs(payload) {
+  var auth = requireAdmin(payload.adminToken || payload.authToken);
+  if (!auth.valid) return { status: 'error', code: auth.code, message: auth.message };
+
+  var limit = Math.min(100, Math.max(10, Number(payload.limit || 60)));
+  var rows = readSheetRows(CONFIG.SHEETS.AUDIT_LOGS);
+  var sliced = rows.slice(-limit).reverse().map(function (r) {
+    return {
+      timestamp: String(r.Timestamp || ''),
+      actor: String(r.Actor || ''),
+      actionType: String(r.Action_Type || ''),
+      targetItems: String(r.Target_Items || ''),
+      details: String(r.Details || '')
+    };
+  });
+
+  return { status: 'success', logs: sliced };
+}
+
+/**
  * Helper Khusus Vendor (Mas Bos):
  * Jalankan langsung dari editor Google Apps Script milik customer yang lupa password.
  * Ubah TARGET_USERNAME & NEW_PASSWORD lalu klik Run.
