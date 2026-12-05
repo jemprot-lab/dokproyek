@@ -384,7 +384,7 @@ class MainActivity : AppCompatActivity() {
                 val sdf = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale("id", "ID")).apply {
                     timeZone = TimeZone.getTimeZone("Asia/Jakarta")
                 }
-                exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, sdf.format(Date()))
+                exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, sdf.format(java.util.Date()))
             }
             exif.saveAttributes()
         } catch (_: Exception) {}
