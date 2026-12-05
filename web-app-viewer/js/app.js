@@ -1182,7 +1182,7 @@ const App = {
   },
 
   // ========================
-  // PETA PROYEK 2 TAHAP (LEAFLET / OPENSTREETMAP)
+  // PETA LOKASI PROYEK (LEAFLET / OPENSTREETMAP)
   // ========================
   async openProjectMapModal() {
     if (typeof L === 'undefined') {
@@ -1199,23 +1199,14 @@ const App = {
       UiFeedback.toast('Belum ada proyek yang memiliki foto ber-GPS.', 'warning');
       return;
     }
-    this._mapProjectMarkers = markers;
     document.getElementById('map-view-modal')?.classList.remove('hidden');
     this.pushHistoryState('modal');
     this.renderAllProjectsMap(markers);
   },
 
-  backToAllProjectsMap() {
-    if (this._mapProjectMarkers) {
-      this.renderAllProjectsMap(this._mapProjectMarkers);
-    }
-  },
-
   renderAllProjectsMap(markers) {
-    const backBtn = document.getElementById('btn-map-back');
     const subEl = document.getElementById('map-view-subtitle');
-    if (backBtn) backBtn.classList.add('hidden');
-    if (subEl) subEl.textContent = `${markers.length} Proyek ber-GPS • Klik pin untuk lihat titik foto proyek`;
+    if (subEl) subEl.textContent = `${markers.length} Proyek ber-GPS • Sentuh pin lalu klik Buka Proyek`;
 
     setTimeout(() => {
       if (this._leafletMap) {
@@ -1235,15 +1226,17 @@ const App = {
       markers.forEach((m) => {
         const latlng = [m.gps.lat, m.gps.lng];
         bounds.push(latlng);
-        const safeNameJs = String(m.projectName || '').replace(/'/g, "\\'");
         const popupHtml = `
-          <div style="min-width:190px">
+          <div style="min-width:185px">
             <div style="font-weight:700;font-size:13px;margin-bottom:4px">🏗️ ${esc(m.projectName)}</div>
             <div style="font-size:11px;color:#64748b;margin-bottom:8px">📂 ${m.subCount} folder • 📷 ${m.photoCount} foto</div>
-            <button onclick="App.drillDownProjectMap('${m.folderId}', '${safeNameJs}')" style="width:100%;padding:6px 10px;border-radius:8px;background:#f59e0b;color:#0f172a;font-weight:700;font-size:11px;border:none;cursor:pointer">📍 Lihat Semua Titik Foto</button>
+            <button onclick="App.openProjectFromMap('${m.folderId}')" style="width:100%;padding:6px 10px;border-radius:8px;background:#f59e0b;color:#0f172a;font-weight:700;font-size:11px;border:none;cursor:pointer">📂 Buka Proyek</button>
           </div>
         `;
-        L.marker(latlng).addTo(map).bindPopup(popupHtml);
+        const marker = L.marker(latlng).addTo(map).bindPopup(popupHtml);
+        marker.on('mouseover', function () {
+          this.openPopup();
+        });
       });
 
       if (bounds.length === 1) {
@@ -1255,61 +1248,9 @@ const App = {
     }, 100);
   },
 
-  async drillDownProjectMap(projectId, projectName) {
-    const res = await callGasApi('LIST_PROJECT_GEO_PHOTOS', { projectId });
-    if (res.status !== 'success') {
-      await UiFeedback.alert(res.message || 'Gagal memuat titik foto proyek.', 'Peta Proyek');
-      return;
-    }
-    const gpsPhotos = res.photos || [];
-    if (!gpsPhotos.length) {
-      UiFeedback.toast('Tidak ada foto ber-GPS di proyek ini.', 'warning');
-      return;
-    }
-
-    this._mapDrillPhotos = gpsPhotos;
-    const backBtn = document.getElementById('btn-map-back');
-    const subEl = document.getElementById('map-view-subtitle');
-    if (backBtn) backBtn.classList.remove('hidden');
-    if (subEl) subEl.textContent = `🏗️ ${projectName || res.projectName} • ${gpsPhotos.length} titik foto GPS`;
-
-    setTimeout(() => {
-      if (this._leafletMap) {
-        this._leafletMap.remove();
-        this._leafletMap = null;
-      }
-      const map = L.map('photo-map-canvas');
-      this._leafletMap = map;
-
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution: '&copy; OpenStreetMap'
-      }).addTo(map);
-
-      const bounds = [];
-      const esc = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-      gpsPhotos.forEach((p, idx) => {
-        const latlng = [p.gps.lat, p.gps.lng];
-        bounds.push(latlng);
-        const popupHtml = `
-          <div style="min-width:180px">
-            <img src="${p.thumbnailUrl || p.previewUrl}" style="width:100%;height:100px;object-fit:cover;border-radius:8px;margin-bottom:6px">
-            <div style="font-weight:700;font-size:12px;margin-bottom:2px">${esc(p.name)}</div>
-            <div style="font-size:10px;color:#0284c7;font-weight:600;margin-bottom:2px">📂 ${esc(p.subName || '-')}</div>
-            <div style="font-size:11px;color:#64748b;margin-bottom:6px">${esc(p.takenTime || '-')}</div>
-            <button onclick="App.closePhotoMapModal(); LightboxWorkstation.open(App._mapDrillPhotos, ${idx})" style="width:100%;padding:5px 8px;border-radius:6px;background:#f59e0b;color:#0f172a;font-weight:700;font-size:11px;border:none;cursor:pointer">🔍 Buka Foto Besar</button>
-          </div>
-        `;
-        L.marker(latlng).addTo(map).bindPopup(popupHtml);
-      });
-
-      if (bounds.length === 1) {
-        map.setView(bounds[0], 17);
-      } else {
-        map.fitBounds(bounds, { padding: [36, 36] });
-      }
-      map.invalidateSize();
-    }, 100);
+  openProjectFromMap(folderId) {
+    this.closePhotoMapModal();
+    this.selectProject(folderId);
   },
 
   closePhotoMapModal() {
