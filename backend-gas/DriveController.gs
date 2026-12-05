@@ -293,6 +293,9 @@ function handleUploadPhotoRaw(payload) {
     var savedFile = subFolder.createFile(blob);
 
     recordSubFolderUploader(subFolder, access.actor);
+    if (payload.exifSummary && payload.exifSummary.lat !== undefined && payload.exifSummary.lng !== undefined) {
+      saveProjectLoc_(projectFolder, Number(payload.exifSummary.lat), Number(payload.exifSummary.lng));
+    }
     syncProjectCacheFromDrive(projectFolder);
     recordTenantUploadBytes(savedFile.getSize());
     appendAuditLog(access.actor, 'UPLOAD', fileName, 'Tersimpan ke ' + projectName + ' > ' + subFolderName);
@@ -643,4 +646,177 @@ function handleGetStorageStatus(payload) {
   if (!access.valid) return { status: 'error', code: access.code, message: access.message };
   var statusInfo = checkTenantQuotaAndBilling(0);
   return { status: 'success', storage: statusInfo };
+}
+
+function parseProjectLoc_(desc) {
+  var raw = String(desc || '').trim();
+  if (!raw) return null;
+  try {
+    var parsed = JSON.parse(raw);
+    if (parsed && parsed.loc && typeof parsed.loc.lat === 'number' && typeof parsed.loc.lng === 'number') {
+      return { lat: parsed.loc.lat, lng: parsed.loc.lng };
+    }
+  } catch (e) {}
+  return null;
+}
+
+function saveProjectLoc_(projectFolder, lat, lng) {
+  if (!projectFolder || isNaN(lat) || isNaN(lng)) return;
+  try {
+    if (parseProjectLoc_(projectFolder.getDescription())) return;
+    projectFolder.setDescription(JSON.stringify({ loc: { lat: lat, lng: lng } }));
+  } catch (e) {}
+}
+
+/**
+ * Mengambil daftar proyek beserta 1 titik GPS representatif per proyek untuk Peta Proyek.
+ * Action: LIST_PROJECTS_MAP
+ */
+function handleListProjectsMap(payload) {
+  var access = resolveViewerOrUploaderAccess(payload);
+  if (!access.valid) return { status: 'error', code: access.code, message: access.message };
+
+  var webSuspendedErr = checkWebViewerSuspended();
+  if (webSuspendedErr) return webSuspendedErr;
+
+  var rows = readSheetRows(CONFIG.SHEETS.PROJECT_CACHE);
+  var markers = [];
+
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (String(r.Project_Status || 'ACTIVE').toUpperCase() !== 'ACTIVE') continue;
+
+    var subs = [];
+    try { subs = JSON.parse(r.Sub_Folders_JSON || '[]'); } catch (e) { subs = []; }
+
+    if (access.allowedProjects !== 'ALL') {
+      var projAllowed = access.allowedProjects.indexOf(r.Folder_ID_GDrive) !== -1;
+      if (!projAllowed) {
+        subs = subs.filter(function (s) { return access.allowedProjects.indexOf(s.id) !== -1; });
+        if (!subs.length) continue;
+      }
+    }
+
+    var totalPhotos = subs.reduce(function (acc, s) { return acc + Number(s.count || 0); }, 0);
+    if (totalPhotos === 0) continue;
+
+    var pf = DriveApp.getFolderById(r.Folder_ID_GDrive);
+    var loc = parseProjectLoc_(pf.getDescription());
+    if (!loc) {
+      for (var si = 0; si < subs.length && !loc; si++) {
+        var res = Drive.Files.list({
+          q: "'" + subs[si].id + "' in parents and trashed = false and mimeType contains 'image/'",
+          pageSize: 10,
+          fields: 'files(imageMediaMetadata(location(latitude,longitude)))'
+        });
+        var flist = res.files || [];
+        for (var fi = 0; fi < flist.length; fi++) {
+          var l = (flist[fi].imageMediaMetadata || {}).location;
+          if (l && l.latitude !== undefined && l.longitude !== undefined) {
+            loc = { lat: l.latitude, lng: l.longitude };
+            saveProjectLoc_(pf, loc.lat, loc.lng);
+            break;
+          }
+        }
+      }
+    }
+
+    if (loc) {
+      markers.push({
+        folderId: r.Folder_ID_GDrive,
+        projectName: r.Nama_Proyek,
+        subCount: subs.length,
+        photoCount: totalPhotos,
+        gps: loc
+      });
+    }
+  }
+
+  return { status: 'success', projects: markers };
+}
+
+/**
+ * Mengambil seluruh titik foto ber-GPS dalam 1 proyek untuk drill-down Peta Proyek.
+ * Action: LIST_PROJECT_GEO_PHOTOS
+ */
+function handleListProjectGeoPhotos(payload) {
+  var access = resolveViewerOrUploaderAccess(payload);
+  if (!access.valid) return { status: 'error', code: access.code, message: access.message };
+
+  var webSuspendedErr = checkWebViewerSuspended();
+  if (webSuspendedErr) return webSuspendedErr;
+
+  var projectId = String(payload.projectId || '').trim();
+  if (!projectId) return { status: 'error', message: 'projectId wajib diisi.' };
+
+  var rows = readSheetRows(CONFIG.SHEETS.PROJECT_CACHE);
+  var projRow = null;
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i].Folder_ID_GDrive === projectId) {
+      projRow = rows[i];
+      break;
+    }
+  }
+  if (!projRow) return { status: 'error', message: 'Proyek tidak ditemukan.' };
+
+  var subs = [];
+  try { subs = JSON.parse(projRow.Sub_Folders_JSON || '[]'); } catch (e) { subs = []; }
+
+  if (access.allowedProjects !== 'ALL' && access.allowedProjects.indexOf(projectId) === -1) {
+    subs = subs.filter(function (s) { return access.allowedProjects.indexOf(s.id) !== -1; });
+    if (!subs.length) return { status: 'error', code: 'FORBIDDEN', message: 'Tidak ada izin membuka proyek ini.' };
+  }
+
+  var onlyStarred = access.photoFilter === 'STARRED_ONLY';
+  var photos = [];
+
+  for (var si = 0; si < subs.length; si++) {
+    var s = subs[si];
+    var q = "'" + s.id + "' in parents and trashed = false and mimeType contains 'image/'";
+    if (onlyStarred) q += ' and starred = true';
+
+    var response = Drive.Files.list({
+      q: q,
+      pageSize: 100,
+      orderBy: 'name',
+      fields: 'files(id,name,size,mimeType,description,starred,thumbnailLink,createdTime,imageMediaMetadata(time,width,height,cameraMake,cameraModel,exposureTime,aperture,isoSpeed,focalLength,flashUsed,lens,location(latitude,longitude,altitude)))'
+    });
+
+    (response.files || []).forEach(function (f) {
+      var meta = f.imageMediaMetadata || {};
+      var loc = meta.location || {};
+      if (loc.latitude === undefined || loc.longitude === undefined) return;
+      photos.push({
+        id: f.id,
+        name: f.name,
+        size: Number(f.size || 0),
+        mimeType: f.mimeType,
+        caption: f.description || '',
+        starred: Boolean(f.starred),
+        subName: s.name,
+        thumbnailUrl: f.thumbnailLink ? f.thumbnailLink.replace(/=s\d+$/, '=s600') : '',
+        previewUrl: 'https://drive.google.com/thumbnail?id=' + f.id + '&sz=w1600',
+        takenTime: meta.time || f.createdTime || '',
+        gps: {
+          lat: loc.latitude,
+          lng: loc.longitude,
+          alt: loc.altitude !== undefined ? loc.altitude : null
+        },
+        exif: {
+          width: meta.width || null,
+          height: meta.height || null,
+          cameraMake: meta.cameraMake || '',
+          cameraModel: meta.cameraModel || '',
+          exposureTime: meta.exposureTime || null,
+          aperture: meta.aperture || null,
+          isoSpeed: meta.isoSpeed || null,
+          focalLength: meta.focalLength || null,
+          flashUsed: meta.flashUsed,
+          lens: meta.lens || ''
+        }
+      });
+    });
+  }
+
+  return { status: 'success', projectName: projRow.Nama_Proyek, photos: photos };
 }

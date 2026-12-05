@@ -543,7 +543,7 @@ Bagian ini merangkum seluruh penyesuaian dan penyempurnaan dari rencana awal hin
    * Proxy `GET_PHOTO_BLOB` mendukung mode `preview: true` (mengambil versi ringan `=w1200` ~100–200 KB) sehingga preview Lightbox tampil jauh lebih cepat.
    * Magic Link mendukung hak akses bertingkat (penuh per proyek atau spesifik per sub-folder keterangan), proteksi `LIST_PHOTOS`, serta `formatWibDateTimeStr()` agar format batas waktu pada pesan WhatsApp rapi (`dd-MM-yyyy HH:mm`).
 
-### C. Web App & PWA Viewer (`web-app-viewer/`, Service Worker `dokproyek-pwa-v26`)
+### C. Web App & PWA Viewer (`web-app-viewer/`, Service Worker `dokproyek-pwa-v27`)
 1. **Navigasi & Pencarian Instan:**
    * Pencarian proyek/keterangan (termasuk nama pengirim/uploader untuk Admin) berjalan instan di memori (`filterProjectsLocally()`), bebas *race condition* saat mengetik/menghapus teks.
    * Klik nama proyek menampilkan kartu **Folder Keterangan** terlebih dahulu (`renderSubFolderCards()`) sebelum memuat foto; tersedia tombol hapus proyek/folder khusus Admin serta badge pengirim **`👤 username`** khusus Admin per folder keterangan (bersumber dari metadata Drive + fallback `Audit_Logs`, tersembunyi dari tamu Magic Link).
@@ -557,8 +557,8 @@ Bagian ini merangkum seluruh penyesuaian dan penyempurnaan dari rencana awal hin
    * Pengiriman ke WhatsApp memakai modal khusus (`showWaShareModal`) dengan input nomor WA tujuan opsional (`wa.me/628xxx?text=...` untuk kompatibilitas **WhatSie Linux**, atau `web.whatsapp.com/send?text=...` jika kosong, plus tombol Salin Pesan).
 4. **Export, Watermark, Peta Foto, Upload Web, & Log Aktivitas:**
    * Mendukung **Unduh JPG Batch**, **Unduh ZIP**, dan **Cetak Laporan PDF** (proporsi foto portrait/landscape otomatis pas tanpa gepeng + footer tanggal cetak & nomor halaman), dilengkapi opsi centang **🏷️ Watermark** (cap waktu & GPS di pojok foto saat export tanpa merusak file asli di Cloud), serta tombol **☑️ Pilih Semua**.
-   * Tersedia **🗺️ Peta Foto** (Leaflet / OpenStreetMap gratis) untuk melihat seluruh pin GPS foto proyek dan klik langsung ke Lightbox.
-   * Khusus Admin: tersedia tombol **⬆️ Upload Foto** langsung dari komputer/Web App dan modal **📋 Log** (60 aktivitas terbaru dari `Audit_Logs`).
+   * Tersedia **🗺️ Peta Proyek** di header (Leaflet / OpenStreetMap gratis) dengan navigasi 2 tahap: menampilkan 1 pin per proyek aktif terlebih dahulu, lalu klik pin proyek untuk memunculkan seluruh titik GPS foto proyek tersebut dan klik langsung ke Lightbox (`LIST_PROJECTS_MAP` & `LIST_PROJECT_GEO_PHOTOS`).
+   * Khusus Admin: tersedia tombol **⬆️ Upload Foto** di dalam bar proyek/folder (otomatis mengisi nama proyek, tanggal, & keterangan yang sedang dibuka) dan modal **📋 Log** (60 aktivitas terbaru dari `Audit_Logs`).
 5. **PWA Install, Login Password, Footer Vendor, & Keamanan Sesi:**
    * Tombol **Install Aplikasi** (`#btn-install-pwa`) otomatis tersembunyi jika sudah berjalan sebagai PWA terpasang (`standalone`) atau setelah `appinstalled`.
    * Fitur **Auto Logout 15 menit** (`initIdleAutoLogout`) jika akun login tidak aktif selama 15 menit (termasuk saat tab/PWA lama di-minimize).

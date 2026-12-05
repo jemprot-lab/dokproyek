@@ -72,7 +72,7 @@
 
       <div class="flex flex-wrap items-center gap-2">
         <button id="btn-install-pwa" onclick="App.installPwa()" class="hidden px-3 py-2 text-xs font-bold rounded-xl bg-amber-500 text-slate-900">📲 Install Aplikasi</button>
-        <button onclick="App.openWebUploadModal()" class="admin-only hidden px-3 py-2 text-xs font-bold rounded-xl bg-emerald-500 text-slate-900 hover:bg-emerald-400">⬆️ Upload Foto</button>
+        <button onclick="App.openProjectMapModal()" class="px-3 py-2 text-xs font-bold rounded-xl bg-emerald-500 text-slate-900 hover:bg-emerald-400">🗺️ Peta Proyek</button>
         <button onclick="AdminManager.openMagicLinkModal(App.allProjects.length ? App.allProjects : App.projects)" class="admin-only hidden px-3 py-2 text-xs font-bold rounded-xl bg-amber-500 text-slate-900 hover:bg-amber-400">🔗 Magic Link WA</button>
         <button onclick="AdminManager.openUsersModal()" class="admin-only hidden px-3 py-2 text-xs font-bold rounded-xl bg-slate-700 text-white hover:bg-slate-600">👷 Kelola Akun APK</button>
         <button onclick="AdminManager.openAuditLogsModal()" class="admin-only hidden px-3 py-2 text-xs font-bold rounded-xl bg-slate-700 text-white hover:bg-slate-600">📋 Log</button>
@@ -120,7 +120,7 @@
           <div class="flex flex-wrap items-center gap-2">
             <button id="btn-select-all" onclick="App.toggleSelectAll()" class="px-3 py-2 text-xs font-bold rounded-xl border border-slate-300 bg-white hover:bg-slate-100">☑️ Pilih Semua</button>
             <button id="btn-filter-star" onclick="App.toggleStarFilter()" class="px-3 py-2 text-xs font-bold rounded-xl border border-slate-300 bg-white hover:bg-amber-50">⭐ Hanya Favorit</button>
-            <button id="btn-open-map" onclick="App.openPhotoMapModal()" class="px-3 py-2 text-xs font-bold rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100">🗺️ Peta Foto</button>
+            <button onclick="App.openWebUploadModal()" class="admin-only hidden px-3 py-2 text-xs font-bold rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100">⬆️ Upload Foto</button>
             <button onclick="App.onRenameCurrentProject()" class="admin-only hidden px-3 py-2 text-xs font-semibold rounded-xl border border-slate-300 bg-white hover:bg-slate-100">✏️ Rename Proyek</button>
             <button onclick="App.onToggleArchiveCurrentProject()" class="admin-only hidden px-3 py-2 text-xs font-semibold rounded-xl border border-slate-300 bg-white hover:bg-slate-100">📦 Arsipkan</button>
             <button onclick="App.onDeleteCurrentSubFolder()" class="admin-only hidden px-3 py-2 text-xs font-semibold rounded-xl border border-red-200 bg-red-50 text-red-700 hover:bg-red-100">🗑️ Hapus Folder</button>
@@ -412,10 +412,13 @@
     <div class="bg-white rounded-2xl w-full max-w-5xl h-[85vh] flex flex-col overflow-hidden shadow-2xl">
       <div class="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between gap-2">
         <div>
-          <div class="font-bold text-sm sm:text-base">🗺️ Peta Sebaran Titik Foto Proyek</div>
+          <div class="font-bold text-sm sm:text-base">🗺️ Peta Sebaran Proyek & Titik Foto</div>
           <div id="map-view-subtitle" class="text-[11px] text-amber-400"></div>
         </div>
-        <button onclick="App.closePhotoMapModal()" class="px-3 py-1.5 rounded-lg bg-red-600 text-xs font-bold">✕ Tutup</button>
+        <div class="flex items-center gap-2">
+          <button id="btn-map-back" onclick="App.backToAllProjectsMap()" class="hidden px-3 py-1.5 rounded-lg bg-amber-500 text-slate-900 text-xs font-bold">⬅️ Semua Proyek</button>
+          <button onclick="App.closePhotoMapModal()" class="px-3 py-1.5 rounded-lg bg-red-600 text-xs font-bold">✕ Tutup</button>
+        </div>
       </div>
       <div id="photo-map-canvas" class="flex-1 w-full bg-slate-100"></div>
     </div>

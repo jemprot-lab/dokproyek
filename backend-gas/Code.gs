@@ -78,6 +78,10 @@ function routeAction(action, payload) {
       return handleCheckUpdates(payload);
     case 'GET_AUDIT_LOGS':
       return handleGetAuditLogs(payload);
+    case 'LIST_PROJECTS_MAP':
+      return handleListProjectsMap(payload);
+    case 'LIST_PROJECT_GEO_PHOTOS':
+      return handleListProjectGeoPhotos(payload);
     default:
       return { status: 'error', code: 'UNKNOWN_ACTION', message: 'Action tidak dikenali: ' + action };
   }
