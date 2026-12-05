@@ -17,8 +17,12 @@ data class ExifInspectionResult(
 object ExifBadge {
     fun inspect(context: Context, uri: Uri): ExifInspectionResult {
         return try {
-            val targetUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                MediaStore.setRequireOriginal(uri)
+            val targetUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.authority?.contains("media") == true) {
+                try {
+                    MediaStore.setRequireOriginal(uri)
+                } catch (_: Exception) {
+                    uri
+                }
             } else {
                 uri
             }

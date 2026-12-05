@@ -12,6 +12,9 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -42,6 +45,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.exifinterface.media.ExifInterface
 import com.kontraktor.dokproyek.uploader.services.RawFileStreamer
 import com.kontraktor.dokproyek.uploader.services.UploadForegroundService
 import com.kontraktor.dokproyek.uploader.ui.components.ExifBadge
@@ -83,14 +87,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnRetryBox: Button
     private lateinit var btnUpload: Button
     private var pendingCameraUri: Uri? = null
+    private var pendingCameraFile: java.io.File? = null
+    private var lastCameraLocation: Location? = null
 
     private val cameraLauncher = registerForActivityResult(
         ActivityResultContracts.TakePicture()
     ) { saved ->
         hideKeyboardAndClearFocus()
         val uri = pendingCameraUri
+        val file = pendingCameraFile
         pendingCameraUri = null
+        pendingCameraFile = null
         if (saved && uri != null) {
+            if (file != null && file.exists()) {
+                injectExifGpsAndTime(file)
+            }
             if (selectedUris.none { it.toString() == uri.toString() }) {
                 selectedUris.add(uri)
                 refreshSelectedPhotosUi()
@@ -99,9 +110,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val cameraPermLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        if (results[Manifest.permission.CAMERA] == true ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        ) {
             launchDirectCamera()
         } else {
             Toast.makeText(this, "Izin kamera diperlukan untuk memotret langsung.", Toast.LENGTH_SHORT).show()
@@ -276,19 +289,105 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun launchDirectCamera() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            cameraPermLauncher.launch(Manifest.permission.CAMERA)
+        val camGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val fineGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+        if (!camGranted) {
+            cameraPermLauncher.launch(
+                arrayOf(
+                    Manifest.permission.CAMERA,
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
             return
         }
+
+        if (!fineGranted && !coarseGranted) {
+            val prefs = getSharedPreferences(LoginActivity.PREFS_NAME, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("asked_cam_loc", false)) {
+                prefs.edit().putBoolean("asked_cam_loc", true).apply()
+                cameraPermLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+                return
+            }
+        }
+
+        warmUpLocationFix()
+
         try {
             val dir = getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: cacheDir
             val file = java.io.File(dir, "PROYEK_${System.currentTimeMillis()}.jpg")
             val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            pendingCameraFile = file
             pendingCameraUri = uri
             cameraLauncher.launch(uri)
         } catch (e: Exception) {
             Toast.makeText(this, "Gagal membuka kamera: ${e.message}", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun warmUpLocationFix() {
+        val hasLocPerm =
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasLocPerm) return
+
+        try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+            var best: Location? = lastCameraLocation
+            for (p in providers) {
+                try {
+                    val loc = lm.getLastKnownLocation(p)
+                    if (loc != null && (best == null || loc.time > best.time)) {
+                        best = loc
+                    }
+                } catch (_: SecurityException) {}
+            }
+            lastCameraLocation = best
+
+            val activeProvider = when {
+                lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+                else -> null
+            }
+            if (activeProvider != null) {
+                lm.requestLocationUpdates(activeProvider, 0L, 0f, object : LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        lastCameraLocation = location
+                        try { lm.removeUpdates(this) } catch (_: Exception) {}
+                    }
+                    override fun onProviderEnabled(provider: String) {}
+                    override fun onProviderDisabled(provider: String) {}
+                    @Deprecated("Deprecated in Java")
+                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                }, android.os.Looper.getMainLooper())
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun injectExifGpsAndTime(file: java.io.File) {
+        try {
+            warmUpLocationFix()
+            val exif = ExifInterface(file.absolutePath)
+            val loc = lastCameraLocation
+            if (loc != null) {
+                exif.setLatLong(loc.latitude, loc.longitude)
+            }
+            if (exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL).isNullOrBlank()) {
+                val sdf = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale("id", "ID")).apply {
+                    timeZone = TimeZone.getTimeZone("Asia/Jakarta")
+                }
+                exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, sdf.format(Date()))
+            }
+            exif.saveAttributes()
+        } catch (_: Exception) {}
     }
 
     override fun onStart() {
