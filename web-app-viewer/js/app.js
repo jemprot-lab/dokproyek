@@ -1234,8 +1234,23 @@ const App = {
           </div>
         `;
         const marker = L.marker(latlng).addTo(map).bindPopup(popupHtml);
-        marker.on('mouseover', function () {
-          this.openPopup();
+        let closeTimer = null;
+        const scheduleClose = () => {
+          clearTimeout(closeTimer);
+          closeTimer = setTimeout(() => marker.closePopup(), 250);
+        };
+        const cancelClose = () => clearTimeout(closeTimer);
+
+        marker.on('mouseover', () => {
+          cancelClose();
+          marker.openPopup();
+        });
+        marker.on('mouseout', scheduleClose);
+        marker.on('popupopen', (e) => {
+          const el = e.popup?.getElement();
+          if (!el) return;
+          el.addEventListener('mouseenter', cancelClose);
+          el.addEventListener('mouseleave', scheduleClose);
         });
       });
 
