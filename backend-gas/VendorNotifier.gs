@@ -1,8 +1,15 @@
 /**
  * VendorNotifier.gs
- * Mesin Notifikasi Otomatis WhatsApp untuk Alert Kuota >= 90% & Tagihan Bulanan H-3.
- * Mendukung CallMeBot (Gratis ke WA Vendor) maupun Fonnte / Wablas.
+ * Mesin Notifikasi Otomatis WhatsApp (via WAHA) untuk Alert Kuota >= 90% & Tagihan Bulanan H-3.
  */
+
+function normalizeWaPhone_(phone) {
+  var digits = String(phone || CONFIG.VENDOR_WA_NUMBER).replace(/[^\d]/g, '');
+  if (digits.indexOf('0') === 0) {
+    digits = '62' + digits.substring(1);
+  }
+  return digits;
+}
 
 function sendWhatsAppMessage(phone, messageText) {
   var apiKey = String(CONFIG.WA_API_KEY || '').trim();
@@ -11,10 +18,33 @@ function sendWhatsAppMessage(phone, messageText) {
     return false;
   }
 
-  var provider = String(CONFIG.WA_API_PROVIDER || 'CALLMEBOT').toUpperCase();
-  var targetPhone = String(phone || CONFIG.VENDOR_WA_NUMBER).replace(/[^\d]/g, '');
+  var provider = String(CONFIG.WA_API_PROVIDER || 'WAHA').toUpperCase();
+  var targetPhone = normalizeWaPhone_(phone);
 
   try {
+    if (provider === 'WAHA') {
+      var baseUrl = String(CONFIG.WAHA_URL || '').replace(/\/+$/, '');
+      if (!baseUrl) {
+        Logger.log('WAHA_URL belum diisi di Script Properties.');
+        return false;
+      }
+      var res = UrlFetchApp.fetch(baseUrl + '/api/sendText', {
+        method: 'post',
+        contentType: 'application/json',
+        headers: { 'X-Api-Key': apiKey },
+        payload: JSON.stringify({
+          session: String(CONFIG.WAHA_SESSION || 'default'),
+          chatId: targetPhone + '@c.us',
+          text: messageText
+        }),
+        muteHttpExceptions: true
+      });
+      var code = res.getResponseCode();
+      if (code >= 200 && code < 300) return true;
+      Logger.log('WAHA error (' + code + '): ' + res.getContentText());
+      return false;
+    }
+
     if (provider === 'CALLMEBOT') {
       var url = 'https://api.callmebot.com/whatsapp.php?phone=' + encodeURIComponent(targetPhone)
         + '&text=' + encodeURIComponent(messageText)
@@ -48,29 +78,6 @@ function sendWhatsAppMessage(phone, messageText) {
   return false;
 }
 
-function sendTelegramMessage(messageText) {
-  var token = String(CONFIG.TELEGRAM_BOT_TOKEN || '').trim();
-  var chatId = String(CONFIG.TELEGRAM_CHAT_ID || '').trim();
-  if (!token || !chatId) return false;
-  try {
-    var url = 'https://api.telegram.org/bot' + encodeURIComponent(token) + '/sendMessage';
-    var res = UrlFetchApp.fetch(url, {
-      method: 'post',
-      contentType: 'application/json',
-      payload: JSON.stringify({
-        chat_id: chatId,
-        text: messageText,
-        disable_web_page_preview: true
-      }),
-      muteHttpExceptions: true
-    });
-    return res.getResponseCode() === 200;
-  } catch (err) {
-    Logger.log('Gagal kirim Telegram: ' + err.message);
-    return false;
-  }
-}
-
 function sendVendorEmail(subject, messageText) {
   var email = String(CONFIG.VENDOR_ALERT_EMAIL || '').trim();
   if (!email) return false;
@@ -84,19 +91,18 @@ function sendVendorEmail(subject, messageText) {
 }
 
 function sendVendorMultiAlert(subject, messageText) {
-  var tgOk = sendTelegramMessage(messageText);
-  var mailOk = sendVendorEmail(subject, messageText);
   var waOk = sendWhatsAppMessage(CONFIG.VENDOR_WA_NUMBER, messageText);
-  return tgOk || mailOk || waOk;
+  var mailOk = sendVendorEmail(subject, messageText);
+  return waOk || mailOk;
 }
 
 /**
- * Jalankan fungsi ini 1x dari editor Apps Script untuk tes Telegram + Email.
+ * Jalankan fungsi ini 1x dari editor Apps Script untuk tes WhatsApp (WAHA) + Email.
  */
 function testVendorNotification() {
   var ok = sendVendorMultiAlert(
     '[DokProyek] Tes Notifikasi Vendor',
-    '✅ Tes notifikasi DokProyek berhasil!\nPeringatan kuota >= 90% dan H-3 jatuh tempo akan dikirim otomatis ke Telegram & Email ini.'
+    '✅ Tes notifikasi WAHA DokProyek berhasil!\nPeringatan kuota >= 90% dan H-3 jatuh tempo akan dikirim otomatis ke WhatsApp ini.'
   );
   Logger.log('Hasil tes notifikasi: ' + ok);
   return ok;
