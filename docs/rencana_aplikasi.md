@@ -543,7 +543,7 @@ Bagian ini merangkum seluruh penyesuaian dan penyempurnaan dari rencana awal hin
    * Proxy `GET_PHOTO_BLOB` mendukung mode `preview: true` (mengambil versi ringan `=w1200` ~100–200 KB) sehingga preview Lightbox tampil jauh lebih cepat.
    * Magic Link mendukung hak akses bertingkat (penuh per proyek atau spesifik per sub-folder keterangan), proteksi `LIST_PHOTOS`, serta `formatWibDateTimeStr()` agar format batas waktu pada pesan WhatsApp rapi (`dd-MM-yyyy HH:mm`).
 
-### C. Web App & PWA Viewer (`web-app-viewer/`, Service Worker `dokproyek-pwa-v28`)
+### C. Web App & PWA Viewer (`web-app-viewer/`, Service Worker `dokproyek-pwa-v30`)
 1. **Navigasi & Pencarian Instan:**
    * Pencarian proyek/keterangan (termasuk nama pengirim/uploader untuk Admin) berjalan instan di memori (`filterProjectsLocally()`), bebas *race condition* saat mengetik/menghapus teks.
    * Klik nama proyek menampilkan kartu **Folder Keterangan** terlebih dahulu (`renderSubFolderCards()`) sebelum memuat foto; tersedia tombol hapus proyek/folder khusus Admin serta badge pengirim **`👤 username`** khusus Admin per folder keterangan (bersumber dari metadata Drive + fallback `Audit_Logs`, tersembunyi dari tamu Magic Link).
@@ -554,7 +554,7 @@ Bagian ini merangkum seluruh penyesuaian dan penyempurnaan dari rencana awal hin
    * Seluruh `alert()`, `confirm()`, `prompt()` diganti modal dialog & toast modern; tersedia pop-up peringatan kuota `>= 85%` atau masa aktif `<= 7 hari` (klik **OK** untuk lanjut memakai aplikasi).
 3. **Magic Link Bertingkat & Modal WhatsApp (`admin-manager.js` & `export-engine.js`):**
    * Modal Magic Link dilengkapi pencarian proyek/keterangan + checkbox bertingkat (Proyek induk ↔ Folder keterangan).
-   * Pengiriman ke WhatsApp memakai modal khusus (`showWaShareModal`) dengan input nomor WA tujuan opsional (`wa.me/628xxx?text=...` untuk kompatibilitas **WhatSie Linux**, atau `web.whatsapp.com/send?text=...` jika kosong, plus tombol Salin Pesan).
+   * Pengiriman ke WhatsApp memakai modal khusus (`showWaShareModal`) dengan input `Nomor WA Tujuan (Optional)` + tombol **Salin Pesan** dan **Buka WhatsApp** pintar (di HP/PWA langsung membuka aplikasi WhatsApp lewat `whatsapp://send`, sedangkan di laptop/PC langsung membuka `web.whatsapp.com` di tab `dokproyek_wa_web`).
 4. **Export, Watermark, Peta Foto, Upload Web, & Log Aktivitas:**
    * Mendukung **Unduh JPG Batch**, **Unduh ZIP**, dan **Cetak Laporan PDF** (proporsi foto portrait/landscape otomatis pas tanpa gepeng + footer tanggal cetak & nomor halaman), dilengkapi opsi centang **🏷️ Watermark** (cap waktu & GPS di pojok foto saat export tanpa merusak file asli di Cloud), serta tombol **☑️ Pilih Semua**.
    * Tersedia **🗺️ Peta Proyek** di header (Leaflet / OpenStreetMap gratis) yang menampilkan pin lokasi proyek aktif (`LIST_PROJECTS_MAP`); sentuh pin langsung memunculkan popup tombol **📂 Buka Proyek** untuk langsung masuk ke folder proyek tersebut.

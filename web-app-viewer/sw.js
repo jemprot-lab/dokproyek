@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dokproyek-pwa-v29';
+const CACHE_NAME = 'dokproyek-pwa-v30';
 const SHELL_ASSETS = [
   './',
   './index.html',

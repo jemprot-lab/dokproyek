@@ -197,8 +197,8 @@ const UiFeedback = {
           </div>
           <div class="p-5 space-y-3">
             <div>
-              <label class="block text-xs font-bold text-slate-700 mb-1">Nomor WA Tujuan (Opsional — disarankan untuk WhatSie Linux)</label>
-              <input id="ui-wa-phone" type="tel" placeholder="Contoh: 081234567890 (kosongkan untuk buka WhatsApp Web)" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+              <label class="block text-xs font-bold text-slate-700 mb-1">Nomor WA Tujuan (Optional)</label>
+              <input id="ui-wa-phone" type="tel" placeholder="Contoh: 081234567890 (kosongkan untuk pilih kontak di WA)" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
             </div>
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1">Isi Pesan</label>
@@ -223,16 +223,28 @@ const UiFeedback = {
     document.getElementById('ui-wa-close').onclick = () => modal.classList.add('hidden');
     document.getElementById('ui-wa-copy').onclick = () => {
       navigator.clipboard.writeText(textEl.value);
-      this.toast('Pesan Magic Link disalin! Tinggal tempel di WhatsApp/WhatSie.', 'success');
+      this.toast('Pesan Magic Link disalin! Tinggal tempel di WhatsApp.', 'success');
     };
     document.getElementById('ui-wa-open').onclick = () => {
       let phone = phoneEl.value.replace(/[^\d]/g, '');
       if (phone.startsWith('0')) phone = '62' + phone.slice(1);
       const msg = encodeURIComponent(textEl.value);
-      const url = phone
-        ? `https://wa.me/${phone}?text=${msg}`
-        : `https://web.whatsapp.com/send?text=${msg}`;
-      window.open(url, '_blank');
+      const isMobileOrPwa =
+        /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') ||
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.navigator.standalone === true;
+
+      if (isMobileOrPwa) {
+        const appUrl = phone
+          ? `whatsapp://send?phone=${phone}&text=${msg}`
+          : `whatsapp://send?text=${msg}`;
+        window.location.href = appUrl;
+      } else {
+        const webUrl = phone
+          ? `https://web.whatsapp.com/send?phone=${phone}&text=${msg}`
+          : `https://web.whatsapp.com/send?text=${msg}`;
+        window.open(webUrl, 'dokproyek_wa_web');
+      }
       modal.classList.add('hidden');
     };
   },
