@@ -60,99 +60,212 @@
 
   <!-- ================= MAIN WORKSPACE VIEW ================= -->
   <div id="workspace-view" class="hidden min-h-screen flex flex-col">
-    <!-- Header -->
-    <header class="bg-slate-900 text-white px-4 py-4 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-30 no-print">
-      <div class="flex items-center gap-4">
-        <img src="./assets/icon-192.png" alt="Logo" class="w-16 h-16 md:w-[72px] md:h-[72px] rounded-2xl object-cover shadow-md">
-        <div>
-          <div class="font-bold text-xl md:text-3xl leading-tight">Dokumentasi Proyek</div>
-          <div id="header-user-label" class="text-sm md:text-lg font-semibold text-amber-400 mt-0.5"></div>
-        </div>
+    <!-- Header 1 Baris Ramping -->
+    <header class="bg-slate-900 text-white px-3 sm:px-4 h-14 sm:h-16 flex items-center justify-between gap-2 sticky top-0 z-30 shadow-md no-print">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <button id="btn-toggle-drawer" onclick="App.toggleDrawer()" aria-label="Buka atau tutup menu" class="w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 transition flex items-center justify-center text-lg shrink-0">
+          ☰
+        </button>
+        <button onclick="App.goToProjectsDashboard()" class="flex items-center gap-2.5 min-w-0 text-left">
+          <img src="./assets/icon-192.png" alt="Logo" class="w-9 h-9 rounded-xl object-cover shadow-sm shrink-0">
+          <div class="min-w-0">
+            <div class="font-bold text-sm sm:text-base leading-tight truncate">DokProyek</div>
+            <div id="header-user-label" class="text-[11px] font-semibold text-amber-400 truncate leading-tight"></div>
+          </div>
+        </button>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2">
-        <button id="btn-install-pwa" onclick="App.installPwa()" class="hidden px-3 py-2 text-xs font-bold rounded-xl bg-amber-500 text-slate-900">📲 Install Aplikasi</button>
-        <button onclick="App.openProjectMapModal()" class="px-3 py-2 text-xs font-bold rounded-xl bg-emerald-500 text-slate-900 hover:bg-emerald-400">🗺️ Peta Proyek</button>
-        <button onclick="AdminManager.openMagicLinkModal(App.allProjects.length ? App.allProjects : App.projects)" class="admin-only hidden px-3 py-2 text-xs font-bold rounded-xl bg-amber-500 text-slate-900 hover:bg-amber-400">🔗 Magic Link WA</button>
-        <button onclick="AdminManager.openUsersModal()" class="admin-only hidden px-3 py-2 text-xs font-bold rounded-xl bg-slate-700 text-white hover:bg-slate-600">👷 Kelola Akun APK</button>
-        <button onclick="AdminManager.openAuditLogsModal()" class="admin-only hidden px-3 py-2 text-xs font-bold rounded-xl bg-slate-700 text-white hover:bg-slate-600">📋 Log</button>
-        <button id="btn-logout" onclick="App.logout()" class="px-3 py-2 text-xs font-semibold rounded-xl bg-slate-800 text-slate-300 hover:bg-red-600 hover:text-white">Keluar</button>
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button id="btn-install-pwa" onclick="App.installPwa()" class="hidden px-2.5 py-1.5 text-xs font-bold rounded-xl bg-amber-500 text-slate-900 hover:bg-amber-400 transition">📲 Install</button>
+        <button onclick="App.openProjectMapModal()" class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-emerald-500 text-slate-900 hover:bg-emerald-400 transition">🗺️ Peta</button>
+        <button onclick="App.openWebUploadModal()" class="admin-only hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-amber-500 text-slate-900 hover:bg-amber-400 transition">⬆️ Upload</button>
       </div>
     </header>
 
     <div id="magic-banner" class="hidden bg-amber-100 border-b border-amber-300 px-4 py-2 text-xs font-semibold text-amber-900 text-center"></div>
     <div id="storage-alert-banner" class="hidden px-4 py-2.5 text-xs font-bold text-center flex flex-wrap items-center justify-center gap-3 no-print"></div>
 
+    <!-- Backdrop Drawer Mobile -->
+    <div id="drawer-backdrop" onclick="App.closeDrawer()" class="hidden fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[1px] transition-opacity duration-200 md:hidden no-print"></div>
+
     <!-- Body Layout -->
-    <div class="flex-1 flex flex-col md:flex-row">
-      <!-- Sidebar Proyek -->
-      <aside id="project-sidebar" class="hidden md:block w-full md:w-80 bg-white border-r border-slate-200 p-4 space-y-3 no-print">
-        <!-- Indikator Kuota Penyimpanan -->
-        <div id="storage-quota-card" class="hidden p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-1.5">
-          <div class="text-xs font-bold text-slate-700">💾 Penyimpanan Cloud</div>
-          <div id="storage-quota-text" class="text-xs font-mono-code font-bold text-slate-900">0.00 / 5.00 GB (0%)</div>
-          <div class="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
-            <div id="storage-quota-bar" class="h-full bg-emerald-500 transition-all" style="width: 0%"></div>
+    <div class="flex-1 flex relative">
+      <!-- Slide-Out Drawer (Mobile) / Collapsible Sidebar (Desktop) -->
+      <aside id="app-drawer" class="fixed md:sticky top-0 md:top-16 left-0 z-50 md:z-20 h-full md:h-[calc(100vh-4rem)] w-72 bg-white border-r border-slate-200 flex flex-col justify-between p-4 -translate-x-full md:translate-x-0 transition-transform duration-200 ease-out shadow-2xl md:shadow-none overflow-y-auto shrink-0 no-print">
+        <div class="space-y-4">
+          <!-- Header Drawer khusus Mobile -->
+          <div class="flex md:hidden items-center justify-between pb-3 border-b border-slate-200">
+            <div class="flex items-center gap-2.5">
+              <img src="./assets/icon-192.png" alt="Logo" class="w-9 h-9 rounded-xl object-cover">
+              <div>
+                <div class="font-bold text-sm text-slate-900">Menu Utama</div>
+                <div id="drawer-user-label" class="text-[11px] font-semibold text-amber-600"></div>
+              </div>
+            </div>
+            <button onclick="App.closeDrawer()" class="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs">✕</button>
           </div>
-          <div id="storage-due-text" class="text-[11px] text-slate-500"></div>
-          <button onclick="AdminManager.emptyTrashPermanent()" class="admin-only hidden w-full py-1.5 text-xs font-semibold rounded-lg bg-slate-200 hover:bg-red-100 hover:text-red-700 text-slate-700">🧹 Kosongkan Sampah Permanen</button>
+
+          <!-- Navigasi Utama -->
+          <nav class="space-y-1">
+            <div class="px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Navigasi</div>
+            <button id="nav-drawer-projects" onclick="App.goToProjectsDashboard(); App.closeDrawer();" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-800 bg-amber-50 text-amber-900 hover:bg-amber-100 transition">
+              <span>📁</span><span>Daftar Proyek</span>
+            </button>
+            <button onclick="App.closeDrawer(); App.openProjectMapModal();" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-700 hover:bg-slate-100 transition">
+              <span>🗺️</span><span>Peta Proyek</span>
+            </button>
+            <button onclick="App.closeDrawer(); App.openWebUploadModal();" class="admin-only hidden w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold text-emerald-700 hover:bg-emerald-50 transition">
+              <span>⬆️</span><span>Upload Foto</span>
+            </button>
+          </nav>
+
+          <!-- Menu Admin -->
+          <nav class="admin-only hidden space-y-1 pt-2 border-t border-slate-100">
+            <div class="px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Administrasi</div>
+            <button onclick="App.closeDrawer(); AdminManager.openMagicLinkModal(App.allProjects.length ? App.allProjects : App.projects);" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-700 hover:bg-amber-50 transition">
+              <span>🔗</span><span>Magic Link WA</span>
+            </button>
+            <button onclick="App.closeDrawer(); AdminManager.openUsersModal();" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-700 hover:bg-slate-100 transition">
+              <span>👷</span><span>Kelola Akun APK</span>
+            </button>
+            <button onclick="App.closeDrawer(); AdminManager.openAuditLogsModal();" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-700 hover:bg-slate-100 transition">
+              <span>📋</span><span>Log Aktivitas</span>
+            </button>
+          </nav>
+
+          <!-- Indikator Kuota Penyimpanan -->
+          <div id="storage-quota-card" class="hidden p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-1.5">
+            <div class="text-xs font-bold text-slate-700">💾 Penyimpanan Cloud</div>
+            <div id="storage-quota-text" class="text-xs font-mono-code font-bold text-slate-900">0.00 / 5.00 GB (0%)</div>
+            <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+              <div id="storage-quota-bar" class="h-full bg-emerald-500 transition-all" style="width: 0%"></div>
+            </div>
+            <div id="storage-due-text" class="text-[11px] text-slate-500"></div>
+            <button onclick="AdminManager.emptyTrashPermanent()" class="admin-only hidden w-full py-1.5 text-xs font-semibold rounded-lg bg-slate-200 hover:bg-red-100 hover:text-red-700 text-slate-700 transition">🧹 Kosongkan Sampah</button>
+          </div>
         </div>
 
-        <div class="flex gap-2">
-          <input id="project-search-input" type="text" oninput="App.filterProjectsLocally()" placeholder="🔍 Cari proyek / keterangan..." class="flex-1 px-3 py-2 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-amber-500">
+        <!-- Tombol Keluar di Bawah Drawer -->
+        <div class="pt-4 border-t border-slate-200 mt-4">
+          <button id="btn-logout" onclick="App.logout()" class="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-red-600 hover:text-white transition">
+            <span>🚪</span><span>Keluar Akun</span>
+          </button>
         </div>
-        <label class="admin-only hidden flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
-          <input id="toggle-archived" type="checkbox" onchange="App.projectPage = 1; App.loadProjects(false)" class="accent-amber-500">
-          Tampilkan Proyek Diarsipkan
-        </label>
-        <div id="sidebar-projects" class="space-y-2 max-h-[60vh] overflow-y-auto"></div>
-        <div id="sidebar-pagination" class="hidden flex items-center justify-between pt-2 border-t border-slate-200 text-xs"></div>
       </aside>
 
-      <!-- Main Gallery Area -->
-      <main class="flex-1 p-4 pb-28">
-        <div id="mobile-project-switcher" class="hidden md:hidden mb-3"></div>
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <div class="flex items-center gap-2">
-            <button onclick="App.toggleMobileSidebar()" class="md:hidden px-3 py-2 text-xs font-bold rounded-xl bg-slate-900 text-white">📂 Proyek</button>
-            <h2 id="gallery-header-title" class="text-lg font-bold text-slate-900">Pilih Proyek & Tanggal</h2>
+      <!-- Main Content Area (3-Level Drill-Down) -->
+      <main class="flex-1 min-w-0 p-3.5 sm:p-5 pb-28 md:pb-24">
+        <div class="max-w-7xl mx-auto">
+          <!-- LEVEL 1 BAR: Search + Filter Proyek (Hanya tampil di Dashboard Proyek) -->
+          <div id="level1-toolbar" class="space-y-3 mb-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div>
+                <h2 class="text-lg sm:text-xl font-bold text-slate-900 leading-tight">Daftar Proyek</h2>
+                <p id="projects-count-subtitle" class="text-xs text-slate-500 mt-0.5">Ketuk proyek untuk membuka folder progres</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <div class="admin-only hidden inline-flex rounded-xl bg-slate-200/80 p-1 text-xs font-bold">
+                  <button id="tab-proj-active" type="button" onclick="App.setArchivedFilter(false)" class="px-3 py-1.5 rounded-lg bg-white text-slate-900 shadow-sm transition">Aktif</button>
+                  <button id="tab-proj-archived" type="button" onclick="App.setArchivedFilter(true)" class="px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">Semua/Arsip</button>
+                </div>
+                <input id="toggle-archived" type="checkbox" class="hidden">
+              </div>
+            </div>
+            <div class="relative">
+              <span class="absolute inset-y-0 left-3.5 flex items-center text-slate-400 pointer-events-none">🔍</span>
+              <input id="project-search-input" type="text" oninput="App.filterProjectsLocally()" placeholder="Cari nama proyek atau keterangan progres..." class="w-full pl-10 pr-4 py-2.5 text-sm bg-white rounded-xl border border-slate-300 shadow-sm focus:outline-none focus:ring-2 focus:ring-amber-500 transition">
+            </div>
           </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <button id="btn-select-all" onclick="App.toggleSelectAll()" class="px-3 py-2 text-xs font-bold rounded-xl border border-slate-300 bg-white hover:bg-slate-100">☑️ Pilih Semua</button>
-            <button id="btn-filter-star" onclick="App.toggleStarFilter()" class="px-3 py-2 text-xs font-bold rounded-xl border border-slate-300 bg-white hover:bg-amber-50">⭐ Hanya Favorit</button>
-            <button onclick="App.openWebUploadModal()" class="admin-only hidden px-3 py-2 text-xs font-bold rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100">⬆️ Upload Foto</button>
-            <button onclick="App.onRenameCurrentProject()" class="admin-only hidden px-3 py-2 text-xs font-semibold rounded-xl border border-slate-300 bg-white hover:bg-slate-100">✏️ Rename Proyek</button>
-            <button onclick="App.onToggleArchiveCurrentProject()" class="admin-only hidden px-3 py-2 text-xs font-semibold rounded-xl border border-slate-300 bg-white hover:bg-slate-100">📦 Arsipkan</button>
-            <button onclick="App.onDeleteCurrentSubFolder()" class="admin-only hidden px-3 py-2 text-xs font-semibold rounded-xl border border-red-200 bg-red-50 text-red-700 hover:bg-red-100">🗑️ Hapus Folder</button>
-            <button onclick="App.onDeleteCurrentProject()" class="admin-only hidden px-3 py-2 text-xs font-semibold rounded-xl border border-red-300 bg-red-600 text-white hover:bg-red-700">🗑️ Hapus Proyek</button>
-          </div>
-        </div>
 
-        <div id="photo-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3"></div>
+          <!-- LEVEL 2 & 3 BAR: Breadcrumb / Back + Aksi Kontekstual (Hanya tampil di dalam Proyek / Folder) -->
+          <div id="drilldown-toolbar" class="hidden mb-4 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <button onclick="App.navigateBackLevel()" class="px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 active:scale-95 text-xs font-bold text-slate-800 shadow-sm shrink-0 transition">
+                  ← Kembali
+                </button>
+                <div class="min-w-0">
+                  <div id="gallery-breadcrumb" class="text-[11px] font-medium text-slate-500 truncate"></div>
+                  <h2 id="gallery-header-title" class="text-base sm:text-lg font-bold text-slate-900 truncate leading-tight"></h2>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button onclick="App.openWebUploadModal()" class="admin-only hidden px-3 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition">⬆️ Upload</button>
+                <button id="btn-context-more" onclick="App.openCurrentContextSheet()" aria-label="Menu lainnya" class="admin-only hidden w-9 h-9 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold text-base flex items-center justify-center shadow-sm transition">⋮</button>
+              </div>
+            </div>
+
+            <!-- Kontrol Khusus Level 3 (Galeri Foto) -->
+            <div id="photo-level-controls" class="hidden flex flex-wrap items-center gap-2 pt-1">
+              <button id="btn-select-all" onclick="App.toggleSelectAll()" class="px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-300 bg-white hover:bg-slate-100 transition">☑️ Pilih Semua</button>
+              <button id="btn-filter-star" onclick="App.toggleStarFilter()" class="px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-300 bg-white hover:bg-amber-50 transition">⭐ Hanya Favorit</button>
+            </div>
+          </div>
+
+          <!-- Konten Utama Grid (Dinamis untuk Level 1, 2, dan 3) -->
+          <div id="photo-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+
+          <!-- Paginasi Level 1 (jika proyek > 12) -->
+          <div id="projects-pagination" class="hidden mt-5 flex items-center justify-center gap-3 text-xs"></div>
+        </div>
       </main>
     </div>
 
-    <!-- Floating Action Bar -->
-    <div id="floating-action-bar" class="hidden fixed bottom-4 left-1/2 -translate-x-1/2 z-40 bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-2xl flex flex-wrap items-center gap-2.5 max-w-[95vw] no-print">
+    <!-- Floating Action Bar (Di atas Bottom Nav saat di Mobile) -->
+    <div id="floating-action-bar" class="hidden fixed bottom-20 md:bottom-4 left-1/2 -translate-x-1/2 z-40 bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-2xl flex flex-wrap items-center justify-center gap-2 max-w-[95vw] no-print">
       <span id="selected-count-label" class="text-xs font-bold text-amber-400 mr-1">0 foto</span>
       <span id="export-status" class="text-xs text-emerald-400"></span>
       <label class="inline-flex items-center gap-1.5 text-xs text-slate-200 bg-slate-800 px-2.5 py-1.5 rounded-xl cursor-pointer select-none">
         <input id="chk-export-watermark" type="checkbox" class="accent-amber-500 rounded">
         <span>🏷️ Watermark</span>
       </label>
-      <button onclick="App.onBatchJpg()" class="px-3 py-2 text-xs font-bold rounded-xl bg-amber-400 text-slate-900">⬇️ Unduh JPG</button>
-      <button onclick="App.onBatchZip()" class="px-3 py-2 text-xs font-bold rounded-xl bg-amber-500 text-slate-900">📦 Unduh .ZIP</button>
-      <button onclick="App.onBatchPdf()" class="px-3 py-2 text-xs font-bold rounded-xl bg-emerald-500 text-slate-900">📄 Laporan PDF</button>
-      <button onclick="App.onSplitCompare()" class="px-3 py-2 text-xs font-bold rounded-xl bg-slate-700 text-white">⚖️ Bandingkan (2)</button>
-      <button onclick="App.onMoveSelected()" class="admin-only hidden px-3 py-2 text-xs font-bold rounded-xl bg-blue-600 text-white">📁 Pindah</button>
-      <button onclick="App.onSoftDeleteSelected()" class="admin-only hidden px-3 py-2 text-xs font-bold rounded-xl bg-red-600 text-white">🗑️ Hapus</button>
+      <button onclick="App.onBatchJpg()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-amber-400 text-slate-900">⬇️ JPG</button>
+      <button onclick="App.onBatchZip()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-amber-500 text-slate-900">📦 .ZIP</button>
+      <button onclick="App.onBatchPdf()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-emerald-500 text-slate-900">📄 PDF</button>
+      <button onclick="App.onSplitCompare()" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-slate-700 text-white">⚖️ Bandingkan</button>
+      <button onclick="App.onMoveSelected()" class="admin-only hidden px-3 py-1.5 text-xs font-bold rounded-xl bg-blue-600 text-white">📁 Pindah</button>
+      <button onclick="App.onSoftDeleteSelected()" class="admin-only hidden px-3 py-1.5 text-xs font-bold rounded-xl bg-red-600 text-white">🗑️ Hapus</button>
     </div>
 
-    <footer class="no-print bg-white border-t border-slate-200 px-2 sm:px-4 py-2.5 sm:py-3 flex flex-nowrap items-center justify-between sm:justify-center gap-1 sm:gap-2 text-[11px] sm:text-xs text-slate-500 whitespace-nowrap">
+    <!-- Mobile Bottom Navigation Bar (Opsi A — Ramah Jempol) -->
+    <nav id="mobile-bottom-nav" class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-2 pt-1.5 safe-bottom flex items-center justify-around shadow-[0_-4px_16px_rgba(15,23,42,0.06)] no-print">
+      <button id="bnav-projects" onclick="App.goToProjectsDashboard()" class="flex-1 flex flex-col items-center justify-center py-1 rounded-xl text-amber-600 font-bold transition">
+        <span class="text-lg leading-none">📁</span>
+        <span class="text-[10px] mt-1">Proyek</span>
+      </button>
+      <button id="bnav-map" onclick="App.openProjectMapModal()" class="flex-1 flex flex-col items-center justify-center py-1 rounded-xl text-slate-500 hover:text-slate-900 font-semibold transition">
+        <span class="text-lg leading-none">🗺️</span>
+        <span class="text-[10px] mt-1">Peta</span>
+      </button>
+      <button id="bnav-magic" onclick="AdminManager.openMagicLinkModal(App.allProjects.length ? App.allProjects : App.projects)" class="admin-only hidden flex-1 flex flex-col items-center justify-center py-1 rounded-xl text-slate-500 hover:text-slate-900 font-semibold transition">
+        <span class="text-lg leading-none">🔗</span>
+        <span class="text-[10px] mt-1">Magic Link</span>
+      </button>
+      <button id="bnav-menu" onclick="App.toggleDrawer()" class="flex-1 flex flex-col items-center justify-center py-1 rounded-xl text-slate-500 hover:text-slate-900 font-semibold transition">
+        <span class="text-lg leading-none">☰</span>
+        <span class="text-[10px] mt-1">Menu</span>
+      </button>
+    </nav>
+
+    <footer class="no-print bg-white border-t border-slate-200 px-2 sm:px-4 py-2.5 sm:py-3 mb-14 md:mb-0 flex flex-nowrap items-center justify-between sm:justify-center gap-1 sm:gap-2 text-[11px] sm:text-xs text-slate-500 whitespace-nowrap">
       <span>© 2026 Powered by &bull;</span>
       <img src="https://i.ibb.co.com/KpqwmHd6/Logo-Jemprot-2-1-removebg-preview.png" alt="Logo JeMPRoT" class="h-5 sm:h-7 w-auto object-contain shrink-0">
       <span>&bull; Digital Solution &bull; DokProyek</span>
     </footer>
+  </div>
+
+  <!-- ================= ACTION SHEET / MENU KONTEKSTUAL (⋮) ================= -->
+  <div id="action-sheet-modal" onclick="if (event.target === this) App.closeActionSheet()" class="hidden fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[1px] flex items-end md:items-center justify-center p-0 md:p-4 no-print">
+    <div id="action-sheet-panel" class="w-full md:max-w-sm bg-white rounded-t-2xl md:rounded-2xl shadow-2xl overflow-hidden translate-y-4 opacity-0">
+      <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+        <div id="action-sheet-title" class="font-bold text-sm text-slate-900 truncate">Opsi</div>
+        <button onclick="App.closeActionSheet()" class="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold">✕</button>
+      </div>
+      <div id="action-sheet-items" class="p-2.5 space-y-1"></div>
+      <div class="p-2.5 pt-0 md:hidden">
+        <button onclick="App.closeActionSheet()" class="w-full py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">Batal</button>
+      </div>
+    </div>
   </div>
 
   <!-- ================= WORKSTATION LIGHTBOX MODAL ================= -->

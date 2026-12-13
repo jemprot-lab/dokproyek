@@ -12,7 +12,7 @@ body {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   background-color: #F8FAFC;
   color: #0F172A;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
 }
 
 .font-mono-code {
@@ -22,6 +22,65 @@ body {
 .btn-field {
   min-height: 48px;
   border-radius: 12px;
+}
+
+/* Skeleton Loading Shimmer */
+@keyframes dokShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-box {
+  background: linear-gradient(90deg, #E2E8F0 25%, #F1F5F9 50%, #E2E8F0 75%);
+  background-size: 200% 100%;
+  animation: dokShimmer 1.35s ease-in-out infinite;
+}
+
+/* Transisi Halus Antar Level & Kartu */
+@keyframes viewFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.view-animate {
+  animation: viewFadeIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Desktop Collapsible Sidebar */
+@media (min-width: 768px) {
+  #app-drawer {
+    transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, padding 0.22s ease;
+  }
+  #app-drawer.desktop-collapsed {
+    width: 0 !important;
+    min-width: 0 !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    border-right-width: 0 !important;
+    opacity: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+}
+
+/* Safe area untuk bottom nav mobile */
+.safe-bottom {
+  padding-bottom: max(0.4rem, env(safe-area-inset-bottom));
+}
+
+/* Action Sheet animasi */
+#action-sheet-panel {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
 }
 
 /* Workstation Lightbox Canvas */

@@ -14,10 +14,11 @@ const App = {
   onlyStarred: false,
   deferredPwaPrompt: null,
   projectPage: 1,
-  projectsPerPage: 8,
+  projectsPerPage: 12,
   expandedProjectId: null,
   subPage: 1,
   subsPerPage: 5,
+  _actionSheetHandlers: [],
 
   async init() {
     this.registerPwa();
@@ -144,12 +145,245 @@ const App = {
     });
 
     const userLabel = document.getElementById('header-user-label');
+    const drawerUserLabel = document.getElementById('drawer-user-label');
     if (SessionState.magicToken) {
-      userLabel.textContent = 'Mode Tautan Klien';
-      document.getElementById('btn-logout').classList.add('hidden');
+      if (userLabel) userLabel.textContent = 'Mode Tautan Klien';
+      if (drawerUserLabel) drawerUserLabel.textContent = 'Mode Tautan Klien';
+      document.getElementById('btn-logout')?.classList.add('hidden');
     } else if (SessionState.user) {
-      userLabel.textContent = `${SessionState.user.username} (${SessionState.user.role})`;
+      const labelTxt = `${SessionState.user.username} (${SessionState.user.role})`;
+      if (userLabel) userLabel.textContent = labelTxt;
+      if (drawerUserLabel) drawerUserLabel.textContent = labelTxt;
       this.loadStorageStatus();
+    }
+  },
+
+  toggleDrawer() {
+    const drawer = document.getElementById('app-drawer');
+    const backdrop = document.getElementById('drawer-backdrop');
+    if (!drawer) return;
+    if (window.innerWidth >= 768) {
+      drawer.classList.toggle('desktop-collapsed');
+      return;
+    }
+    const isOpen = !drawer.classList.contains('-translate-x-full');
+    if (isOpen) {
+      this.closeDrawer();
+    } else {
+      drawer.classList.remove('-translate-x-full');
+      backdrop?.classList.remove('hidden');
+      this.pushHistoryState('drawer');
+    }
+  },
+
+  closeDrawer() {
+    const drawer = document.getElementById('app-drawer');
+    const backdrop = document.getElementById('drawer-backdrop');
+    if (!drawer) return;
+    if (window.innerWidth < 768) {
+      drawer.classList.add('-translate-x-full');
+      backdrop?.classList.add('hidden');
+    }
+  },
+
+  openActionSheet(title, items) {
+    const modal = document.getElementById('action-sheet-modal');
+    const panel = document.getElementById('action-sheet-panel');
+    const titleEl = document.getElementById('action-sheet-title');
+    const listEl = document.getElementById('action-sheet-items');
+    if (!modal || !panel || !listEl) return;
+
+    this._actionSheetHandlers = items || [];
+    if (titleEl) titleEl.textContent = title || 'Opsi';
+    listEl.innerHTML = this._actionSheetHandlers
+      .map((item, idx) => {
+        const cls = item.danger
+          ? 'text-red-600 hover:bg-red-50'
+          : 'text-slate-800 hover:bg-slate-100';
+        return `
+          <button type="button" onclick="App.runActionSheetItem(${idx})" class="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold ${cls} transition text-left">
+            <span class="text-base">${item.icon || '•'}</span>
+            <span>${escapeHtml(item.label)}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+    modal.classList.remove('hidden');
+    requestAnimationFrame(() => {
+      panel.classList.remove('translate-y-4', 'opacity-0');
+      panel.classList.add('translate-y-0', 'opacity-100');
+    });
+    this.pushHistoryState('sheet');
+  },
+
+  closeActionSheet() {
+    const modal = document.getElementById('action-sheet-modal');
+    const panel = document.getElementById('action-sheet-panel');
+    if (!modal || modal.classList.contains('hidden')) return;
+    panel?.classList.add('translate-y-4', 'opacity-0');
+    panel?.classList.remove('translate-y-0', 'opacity-100');
+    setTimeout(() => modal.classList.add('hidden'), 160);
+  },
+
+  runActionSheetItem(idx) {
+    const item = this._actionSheetHandlers[idx];
+    this.closeActionSheet();
+    if (item && typeof item.onClick === 'function') {
+      item.onClick();
+    }
+  },
+
+  openProjectContextSheet(folderId) {
+    const proj =
+      this.allProjects.find((p) => p.folderId === folderId) ||
+      this.projects.find((p) => p.folderId === folderId);
+    if (!proj) return;
+    const isArchived = proj.projectStatus === 'ARCHIVED';
+    this.openActionSheet(`📁 ${proj.projectName}`, [
+      {
+        icon: '⬆️',
+        label: 'Upload Foto ke Proyek Ini',
+        onClick: () => {
+          this.currentProject = proj;
+          this.openWebUploadModal();
+        }
+      },
+      {
+        icon: '🔗',
+        label: 'Buat Magic Link WA',
+        onClick: () => AdminManager.openMagicLinkModal(this.allProjects.length ? this.allProjects : this.projects)
+      },
+      {
+        icon: '✏️',
+        label: 'Rename Proyek',
+        onClick: async () => {
+          if (await AdminManager.renameFolder(proj.folderId, proj.projectName)) {
+            await this.loadProjects(false);
+          }
+        }
+      },
+      {
+        icon: isArchived ? '📂' : '📦',
+        label: isArchived ? 'Aktifkan Kembali Proyek' : 'Arsipkan Proyek',
+        onClick: async () => {
+          if (await AdminManager.toggleArchiveProject(proj.folderId, proj.projectStatus)) {
+            if (this.currentProject?.folderId === proj.folderId) {
+              this.currentProject = null;
+              this.currentSubFolder = null;
+            }
+            await this.loadProjects(false);
+          }
+        }
+      },
+      {
+        icon: '🗑️',
+        label: 'Hapus Proyek',
+        danger: true,
+        onClick: async () => {
+          if (await AdminManager.deleteFolder(proj.folderId, proj.projectName, true)) {
+            if (this.currentProject?.folderId === proj.folderId) {
+              this.currentProject = null;
+              this.currentSubFolder = null;
+              this.photos = [];
+              this.selectedIds.clear();
+              this.updateSelectionBar();
+            }
+            await this.loadProjects(false);
+          }
+        }
+      }
+    ]);
+  },
+
+  openCurrentContextSheet() {
+    if (this.currentSubFolder) {
+      this.openActionSheet(`📂 ${this.currentSubFolder.subName}`, [
+        {
+          icon: '⬆️',
+          label: 'Upload Foto ke Folder Ini',
+          onClick: () => this.openWebUploadModal()
+        },
+        {
+          icon: '✏️',
+          label: 'Rename Proyek',
+          onClick: () => this.onRenameCurrentProject()
+        },
+        {
+          icon: '🗑️',
+          label: 'Hapus Folder Progres Ini',
+          danger: true,
+          onClick: () => this.onDeleteCurrentSubFolder()
+        }
+      ]);
+    } else if (this.currentProject) {
+      this.openProjectContextSheet(this.currentProject.folderId);
+    }
+  },
+
+  setArchivedFilter(showArchived) {
+    const chk = document.getElementById('toggle-archived');
+    if (chk) chk.checked = Boolean(showArchived);
+    const btnActive = document.getElementById('tab-proj-active');
+    const btnArchived = document.getElementById('tab-proj-archived');
+    if (btnActive && btnArchived) {
+      btnActive.className = showArchived
+        ? 'px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition'
+        : 'px-3 py-1.5 rounded-lg bg-white text-slate-900 shadow-sm transition';
+      btnArchived.className = showArchived
+        ? 'px-3 py-1.5 rounded-lg bg-white text-slate-900 shadow-sm transition'
+        : 'px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition';
+    }
+    this.projectPage = 1;
+    this.loadProjects(false);
+  },
+
+  triggerGridAnimation() {
+    const grid = document.getElementById('photo-grid');
+    if (!grid) return;
+    grid.classList.remove('view-animate');
+    void grid.offsetWidth;
+    grid.classList.add('view-animate');
+  },
+
+  renderSkeleton(mode = 'projects') {
+    const grid = document.getElementById('photo-grid');
+    if (!grid) return;
+    if (mode === 'projects') {
+      grid.className = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3';
+      grid.innerHTML = Array.from({ length: 6 })
+        .map(() => `
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex items-center gap-3 flex-1">
+                <div class="w-11 h-11 rounded-xl skeleton-box shrink-0"></div>
+                <div class="space-y-2 flex-1">
+                  <div class="h-4 w-3/4 rounded-md skeleton-box"></div>
+                  <div class="h-3 w-1/2 rounded-md skeleton-box"></div>
+                </div>
+              </div>
+              <div class="w-14 h-5 rounded-full skeleton-box shrink-0"></div>
+            </div>
+            <div class="pt-2 border-t border-slate-100 flex items-center justify-between">
+              <div class="h-3 w-1/3 rounded-md skeleton-box"></div>
+              <div class="h-3 w-1/4 rounded-md skeleton-box"></div>
+            </div>
+          </div>
+        `)
+        .join('');
+    } else {
+      grid.className = 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3';
+      grid.innerHTML = Array.from({ length: 8 })
+        .map(() => `
+          <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+            <div class="aspect-[4/3] skeleton-box"></div>
+            <div class="p-2.5 space-y-2">
+              <div class="h-3.5 w-4/5 rounded skeleton-box"></div>
+              <div class="h-3 w-1/2 rounded skeleton-box"></div>
+            </div>
+          </div>
+        `)
+        .join('');
     }
   },
 
@@ -167,6 +401,18 @@ const App = {
       const splitModal = document.getElementById('split-compare-modal');
       if (splitModal && !splitModal.classList.contains('hidden')) {
         LightboxWorkstation.closeSplitCompare();
+        return;
+      }
+
+      const sheetModal = document.getElementById('action-sheet-modal');
+      if (sheetModal && !sheetModal.classList.contains('hidden')) {
+        this.closeActionSheet();
+        return;
+      }
+
+      const drawer = document.getElementById('app-drawer');
+      if (drawer && window.innerWidth < 768 && !drawer.classList.contains('-translate-x-full')) {
+        this.closeDrawer();
         return;
       }
 
@@ -206,15 +452,39 @@ const App = {
         return;
       }
 
-      if (this.currentSubFolder) {
-        this.currentSubFolder = null;
-        this.photos = [];
-        this.selectedIds.clear();
-        this.updateSelectionBar();
-        this.renderSidebarProjects();
-        this.renderSubFolderCards();
+      if (this.currentSubFolder || this.currentProject) {
+        this.navigateBackLevel();
       }
     });
+  },
+
+  navigateBackLevel() {
+    this.hideFolderTooltip();
+    if (this.currentSubFolder) {
+      this.currentSubFolder = null;
+      this.photos = [];
+      this.selectedIds.clear();
+      this.updateSelectionBar();
+      this.renderSubFolderCards();
+      return;
+    }
+    if (this.currentProject) {
+      this.goToProjectsDashboard();
+    }
+  },
+
+  goToProjectsDashboard() {
+    this.hideFolderTooltip();
+    this.currentProject = null;
+    this.currentSubFolder = null;
+    this.expandedProjectId = null;
+    this.photos = [];
+    this.selectedIds.clear();
+    if (typeof LightboxWorkstation !== 'undefined' && typeof LightboxWorkstation.clearCache === 'function') {
+      LightboxWorkstation.clearCache();
+    }
+    this.updateSelectionBar();
+    this.renderProjectsDashboard();
   },
 
   pushHistoryState(viewName) {
@@ -572,11 +842,18 @@ const App = {
   async loadProjects(incrementMagicView = false) {
     const includeArchived = document.getElementById('toggle-archived')?.checked || false;
 
+    if (!this.currentProject && !this.currentSubFolder) {
+      document.getElementById('level1-toolbar')?.classList.remove('hidden');
+      document.getElementById('drilldown-toolbar')?.classList.add('hidden');
+      this.renderSkeleton('projects');
+    }
+
     const res = await callGasApi('SEARCH_PROJECTS', {
       query: '',
       includeArchived,
       limit: SessionState.isAdmin() ? 200 : 50,
-      incrementView: incrementMagicView
+      incrementView: incrementMagicView,
+      _silent: !this.allProjects.length
     });
 
     if (res.status !== 'success') {
@@ -585,6 +862,7 @@ const App = {
         return;
       }
       UiFeedback.toast(res.message || 'Gagal memuat proyek.', 'error');
+      this.renderProjectsDashboard();
       return;
     }
 
@@ -612,10 +890,10 @@ const App = {
     }
     this.filterProjectsLocally();
 
-    if (this.projects.length > 0 && !this.currentProject) {
-      this.selectProject(this.projects[0].folderId);
-    } else if (this.currentProject && !this.currentSubFolder) {
+    if (this.currentProject && !this.currentSubFolder) {
       this.renderSubFolderCards();
+    } else if (!this.currentProject) {
+      this.renderProjectsDashboard();
     }
   },
 
@@ -634,116 +912,115 @@ const App = {
         );
       });
     }
-    this.renderSidebarProjects();
-    this.renderMobileProjectSwitcher();
+    if (!this.currentProject && !this.currentSubFolder) {
+      this.renderProjectsDashboard();
+    }
   },
 
-  renderSidebarProjects() {
-    const list = document.getElementById('sidebar-projects');
-    const pagEl = document.getElementById('sidebar-pagination');
-    if (!list) return;
+  renderProjectsDashboard() {
+    document.getElementById('level1-toolbar')?.classList.remove('hidden');
+    document.getElementById('drilldown-toolbar')?.classList.add('hidden');
+    document.getElementById('photo-level-controls')?.classList.add('hidden');
 
-    const totalProjPages = Math.max(1, Math.ceil(this.projects.length / this.projectsPerPage));
+    const grid = document.getElementById('photo-grid');
+    const pagEl = document.getElementById('projects-pagination');
+    const subEl = document.getElementById('projects-count-subtitle');
+    if (!grid) return;
+
+    const total = this.projects.length;
+    if (subEl) {
+      subEl.textContent = total > 0
+        ? `${total} proyek tersedia • Ketuk proyek untuk membuka folder progres`
+        : 'Belum ada proyek ditemukan';
+    }
+
+    grid.className = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3';
+
+    if (!total) {
+      grid.innerHTML = `
+        <div class="col-span-full bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center space-y-2">
+          <div class="text-3xl">📁</div>
+          <div class="text-sm font-bold text-slate-700">Tidak ada proyek ditemukan</div>
+          <div class="text-xs text-slate-400">Coba ubah kata kunci pencarian atau filter status proyek.</div>
+        </div>
+      `;
+      pagEl?.classList.add('hidden');
+      this.triggerGridAnimation();
+      return;
+    }
+
+    const totalProjPages = Math.max(1, Math.ceil(total / this.projectsPerPage));
     if (this.projectPage > totalProjPages) this.projectPage = totalProjPages;
     const startIdx = (this.projectPage - 1) * this.projectsPerPage;
     const pageProjects = this.projects.slice(startIdx, startIdx + this.projectsPerPage);
+    const isAdmin = SessionState.isAdmin();
 
-    list.innerHTML = pageProjects.map((p) => {
-      const isExpanded = this.expandedProjectId === p.folderId;
+    grid.innerHTML = pageProjects.map((p) => {
+      const subs = p.subFolders || [];
+      const totalPhotos = subs.reduce((acc, s) => acc + Number(s.count || 0), 0);
       const statusBadge = p.projectStatus === 'ARCHIVED'
-        ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 shrink-0">📦 ARSIP</span>'
-        : '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 shrink-0">🟢 AKTIF</span>';
-
-      let subsHtml = '';
-      if (isExpanded) {
-        const allSubs = p.subFolders || [];
-        const totalSubPages = Math.max(1, Math.ceil(allSubs.length / this.subsPerPage));
-        if (this.subPage > totalSubPages) this.subPage = totalSubPages;
-        const subStart = (this.subPage - 1) * this.subsPerPage;
-        const pageSubs = allSubs.slice(subStart, subStart + this.subsPerPage);
-
-        const subPaginationHtml = totalSubPages > 1
-          ? `<div class="flex items-center justify-between pt-1.5 text-[11px] text-slate-500">
-              <button onclick="event.stopPropagation(); App.changeSubPage(-1)" class="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200" ${this.subPage <= 1 ? 'disabled' : ''}>‹</button>
-              <span>Hal ${this.subPage}/${totalSubPages}</span>
-              <button onclick="event.stopPropagation(); App.changeSubPage(1)" class="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200" ${this.subPage >= totalSubPages ? 'disabled' : ''}>›</button>
-            </div>`
-          : '';
-
-        subsHtml = `<div class="mt-2 pl-3 border-l-2 border-amber-400 space-y-1">
-            ${pageSubs.map((s) => `
-              <button onclick="App.selectSubFolder('${s.subId}')" class="w-full text-left px-2.5 py-2 rounded-lg text-xs flex justify-between items-center ${this.currentSubFolder?.subId === s.subId ? 'bg-amber-500 text-slate-900 font-bold' : 'text-slate-600 hover:bg-slate-100'}">
-                <span class="truncate">${escapeHtml(s.subName)}</span>
-                <span class="ml-2 text-[11px] opacity-75">${s.count}</span>
-              </button>
-            `).join('') || '<div class="text-xs text-slate-400 py-1">Belum ada folder tanggal.</div>'}
-            ${subPaginationHtml}
-          </div>`;
-      }
+        ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 shrink-0">📦 ARSIP</span>'
+        : '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 shrink-0">🟢 AKTIF</span>';
+      const updatedLabel = p.lastUpdated ? this.formatIndonesianDate(p.lastUpdated) : '';
 
       return `
-        <div class="p-2.5 rounded-xl border ${isExpanded ? 'border-amber-500 bg-amber-50/40' : 'border-slate-200 bg-white'}">
-          <div class="flex items-center justify-between gap-2 cursor-pointer" onclick="App.selectProject('${p.folderId}')">
-            <span class="font-semibold text-sm text-slate-900 truncate">${isExpanded ? '📂' : '📁'} ${escapeHtml(p.projectName)}</span>
-            ${statusBadge}
+        <div onclick="App.selectProject('${p.folderId}', true)" class="group bg-white rounded-2xl border border-slate-200 hover:border-amber-500 hover:shadow-md active:scale-[0.99] p-4 cursor-pointer transition flex flex-col justify-between gap-3">
+          <div class="flex items-start justify-between gap-2.5">
+            <div class="flex items-start gap-3 min-w-0 flex-1">
+              <div class="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200/80 flex items-center justify-center text-xl shrink-0 group-hover:bg-amber-100 transition">📁</div>
+              <div class="min-w-0 flex-1">
+                <div class="font-bold text-sm sm:text-[15px] text-slate-900 leading-snug line-clamp-2 break-words">${escapeHtml(p.projectName)}</div>
+                <div class="mt-1 flex flex-wrap items-center gap-1.5">${statusBadge}</div>
+              </div>
+            </div>
+            ${isAdmin ? `
+              <button type="button" onclick="event.stopPropagation(); App.openProjectContextSheet('${p.folderId}')" aria-label="Menu proyek" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 flex items-center justify-center font-bold text-base shrink-0 transition">⋮</button>
+            ` : ''}
           </div>
-          ${subsHtml}
+          <div class="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-medium">
+            <span>📂 ${subs.length} folder • 📷 ${totalPhotos} foto</span>
+            <span class="text-slate-400 truncate ml-2">${updatedLabel ? `Update ${escapeHtml(updatedLabel)}` : 'Buka ›'}</span>
+          </div>
         </div>
       `;
-    }).join('') || '<div class="text-sm text-slate-400 text-center py-6">Tidak ada proyek ditemukan.</div>';
+    }).join('');
 
     if (pagEl) {
       if (totalProjPages > 1) {
         pagEl.classList.remove('hidden');
         pagEl.innerHTML = `
-          <button onclick="App.changeProjectPage(-1)" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold" ${this.projectPage <= 1 ? 'disabled' : ''}>‹ Sebelumnya</button>
-          <span class="text-slate-600 font-semibold">Hal ${this.projectPage} / ${totalProjPages}</span>
-          <button onclick="App.changeProjectPage(1)" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold" ${this.projectPage >= totalProjPages ? 'disabled' : ''}>Berikutnya ›</button>
+          <button onclick="App.changeProjectPage(-1)" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 font-bold disabled:opacity-40" ${this.projectPage <= 1 ? 'disabled' : ''}>‹ Sebelumnya</button>
+          <span class="text-slate-600 font-bold">Hal ${this.projectPage} / ${totalProjPages}</span>
+          <button onclick="App.changeProjectPage(1)" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 font-bold disabled:opacity-40" ${this.projectPage >= totalProjPages ? 'disabled' : ''}>Berikutnya ›</button>
         `;
       } else {
         pagEl.classList.add('hidden');
       }
     }
+    this.triggerGridAnimation();
+  },
+
+  renderSidebarProjects() {
+    if (!this.currentProject && !this.currentSubFolder) {
+      this.renderProjectsDashboard();
+    }
   },
 
   changeProjectPage(delta) {
     this.projectPage = Math.max(1, this.projectPage + delta);
-    this.renderSidebarProjects();
-    this.renderMobileProjectSwitcher();
+    this.renderProjectsDashboard();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   },
 
   changeSubPage(delta) {
     this.subPage = Math.max(1, this.subPage + delta);
-    this.renderSidebarProjects();
-    this.renderMobileProjectSwitcher();
   },
 
   renderMobileProjectSwitcher() {
-    const el = document.getElementById('mobile-project-switcher');
-    if (!el) return;
-    if (this.projects.length <= 1) {
-      el.classList.add('hidden');
-      el.innerHTML = '';
-      return;
-    }
-    el.classList.remove('hidden');
-    el.innerHTML = `
-      <div class="text-[11px] font-bold text-slate-500 mb-1.5">📁 ${this.projects.length} Proyek Tersedia (Ketuk untuk pindah):</div>
-      <div class="flex gap-2 overflow-x-auto pb-1">
-        ${this.projects.map((p) => {
-          const active = this.currentProject?.folderId === p.folderId;
-          return `<button onclick="App.selectProject('${p.folderId}', true)" class="px-3.5 py-2 rounded-xl text-xs shrink-0 border transition ${active ? 'bg-amber-500 border-amber-600 text-slate-900 font-bold shadow-sm' : 'bg-white border-slate-300 text-slate-700 font-medium hover:bg-slate-50'}">📁 ${escapeHtml(p.projectName)}</button>`;
-        }).join('')}
-      </div>
-    `;
+    // Digantikan oleh Dashboard Proyek Level 1 + Bottom Navigation (Opsi A)
   },
 
-  selectProject(folderId, forceSelect = false) {
-    if (!forceSelect && this.expandedProjectId === folderId) {
-      this.expandedProjectId = null;
-      this.renderSidebarProjects();
-      return;
-    }
+  selectProject(folderId, forceSelect = true) {
     this.expandedProjectId = folderId;
     this.subPage = 1;
     this.currentProject =
@@ -757,36 +1034,48 @@ const App = {
       LightboxWorkstation.clearCache();
     }
     this.updateSelectionBar();
-    this.renderSidebarProjects();
-    this.renderMobileProjectSwitcher();
-    this.renderSubFolderCards();
+    if (this.currentProject) {
+      this.pushHistoryState('project');
+      this.renderSubFolderCards();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      this.goToProjectsDashboard();
+    }
   },
 
   renderSubFolderCards() {
     const grid = document.getElementById('photo-grid');
     const titleEl = document.getElementById('gallery-header-title');
+    const crumbEl = document.getElementById('gallery-breadcrumb');
+    const pagEl = document.getElementById('projects-pagination');
     if (!this.currentProject) {
-      if (titleEl) titleEl.textContent = 'Pilih Proyek';
-      grid.innerHTML = '<div class="col-span-full text-center py-12 text-slate-400">Pilih proyek di sidebar kiri.</div>';
+      this.goToProjectsDashboard();
       return;
     }
-    if (titleEl) {
-      titleEl.textContent = `📁 ${this.currentProject.projectName} — Pilih Folder Keterangan`;
-    }
+
+    document.getElementById('level1-toolbar')?.classList.add('hidden');
+    document.getElementById('drilldown-toolbar')?.classList.remove('hidden');
+    document.getElementById('photo-level-controls')?.classList.add('hidden');
+    pagEl?.classList.add('hidden');
+
     const subs = this.currentProject.subFolders || [];
+    if (crumbEl) crumbEl.textContent = `Daftar Proyek • ${subs.length} folder progres`;
+    if (titleEl) titleEl.textContent = `📁 ${this.currentProject.projectName}`;
+
+    grid.className = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3';
+
     if (!subs.length) {
-      grid.innerHTML = '<div class="col-span-full text-center py-12 text-slate-400">Belum ada folder keterangan di proyek ini.</div>';
+      grid.innerHTML = `
+        <div class="col-span-full bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center space-y-2">
+          <div class="text-3xl">📂</div>
+          <div class="text-sm font-bold text-slate-700">Belum ada folder progres di proyek ini</div>
+          <div class="text-xs text-slate-400">Unggah foto dari APK lapangan atau tombol Upload untuk membuat folder baru.</div>
+        </div>
+      `;
+      this.triggerGridAnimation();
       return;
     }
     const isAdmin = SessionState.isAdmin();
-    const esc = (str) =>
-      String(str || '').replace(/[&<>"']/g, (ch) => ({
-        '&': '&amp;',
-        '<': '&lt;',
-        '>': '&gt;',
-        '"': '&quot;',
-        "'": '&#39;',
-      }[ch]));
 
     grid.innerHTML = subs.map((s) => {
       const m = String(s.subName || '').trim().match(/^(\d{2}-\d{2}-\d{4})(?:\s+(.+))?$/);
@@ -794,21 +1083,21 @@ const App = {
       const notePart = m ? (m[2] || '').trim() : String(s.subName || '').trim();
       const titleText = notePart || datePart || s.subName;
       const metaLeft = datePart
-        ? `📅 ${esc(datePart)} • 📷 ${s.count} foto`
+        ? `📅 ${escapeHtml(datePart)} • 📷 ${s.count} foto`
         : `📷 ${s.count} foto`;
       const uploaderBadge =
         isAdmin && s.uploaders && s.uploaders.length
-          ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">👤 ${esc(s.uploaders.join(', '))}</span>`
+          ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">👤 ${escapeHtml(s.uploaders.join(', '))}</span>`
           : '';
       return `
       <div onclick="App.hideFolderTooltip(); App.selectSubFolder('${s.subId}')"
            onmouseenter="App.scheduleFolderTooltip(this)"
            onmouseleave="App.hideFolderTooltip()"
-           data-tooltip-note="${esc(titleText)}"
-           data-tooltip-date="${esc(datePart)}"
-           class="bg-white rounded-xl border border-slate-200 hover:border-amber-500 hover:shadow-md p-4 cursor-pointer transition flex items-center justify-between gap-3">
+           data-tooltip-note="${escapeHtml(titleText)}"
+           data-tooltip-date="${escapeHtml(datePart)}"
+           class="bg-white rounded-2xl border border-slate-200 hover:border-amber-500 hover:shadow-md active:scale-[0.99] p-4 cursor-pointer transition flex items-center justify-between gap-3">
         <div class="min-w-0 flex-1">
-          <div class="text-sm font-bold text-slate-900 leading-snug break-words line-clamp-2">📂 ${esc(titleText)}</div>
+          <div class="text-sm font-bold text-slate-900 leading-snug break-words line-clamp-2">📂 ${escapeHtml(titleText)}</div>
           <div class="flex flex-wrap items-center gap-2 mt-1.5">
             <span class="text-[11px] text-slate-500 font-medium">${metaLeft}</span>
             ${uploaderBadge}
@@ -818,6 +1107,7 @@ const App = {
       </div>
     `;
     }).join('');
+    this.triggerGridAnimation();
   },
 
   scheduleFolderTooltip(el) {
@@ -882,8 +1172,7 @@ const App = {
   },
 
   toggleMobileSidebar() {
-    const aside = document.getElementById('project-sidebar');
-    if (aside) aside.classList.toggle('hidden');
+    this.toggleDrawer();
   },
 
   async selectSubFolder(subId) {
@@ -897,28 +1186,30 @@ const App = {
       LightboxWorkstation.clearCache();
     }
     this.updateSelectionBar();
-    this.renderSidebarProjects();
-    if (window.innerWidth < 768) {
-      const aside = document.getElementById('project-sidebar');
-      if (aside) aside.classList.add('hidden');
-    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
     await this.loadPhotos();
   },
 
   async loadPhotos() {
     if (!this.currentSubFolder) return;
+    document.getElementById('level1-toolbar')?.classList.add('hidden');
+    document.getElementById('drilldown-toolbar')?.classList.remove('hidden');
+    document.getElementById('photo-level-controls')?.classList.remove('hidden');
+    document.getElementById('projects-pagination')?.classList.add('hidden');
+
     const uploaderSuffix =
       SessionState.isAdmin() && this.currentSubFolder.uploaders && this.currentSubFolder.uploaders.length
         ? ` • 👤 ${this.currentSubFolder.uploaders.join(', ')}`
         : '';
-    document.getElementById('gallery-header-title').textContent =
-      `${this.currentProject.projectName} › ${this.currentSubFolder.subName}${uploaderSuffix}`;
-    document.getElementById('photo-grid').innerHTML =
-      '<div class="col-span-full text-center py-12 text-slate-500">⏳ Memuat foto...</div>';
+    const crumbEl = document.getElementById('gallery-breadcrumb');
+    if (crumbEl) crumbEl.textContent = `📁 ${this.currentProject.projectName}${uploaderSuffix}`;
+    document.getElementById('gallery-header-title').textContent = `📂 ${this.currentSubFolder.subName}`;
+    this.renderSkeleton('photos');
 
     const res = await callGasApi('LIST_PHOTOS', {
       subFolderId: this.currentSubFolder.subId,
-      onlyStarred: this.onlyStarred
+      onlyStarred: this.onlyStarred,
+      _silent: true
     });
 
     if (res.status === 'success') {
@@ -976,13 +1267,16 @@ const App = {
 
   renderPhotoGrid() {
     const grid = document.getElementById('photo-grid');
+    grid.className = 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3';
     if (!this.photos.length) {
-      grid.innerHTML = '<div class="col-span-full text-center py-12 text-slate-400">Belum ada foto di folder ini.</div>';
+      grid.innerHTML = '<div class="col-span-full bg-white rounded-2xl border border-dashed border-slate-300 text-center py-12 text-slate-400">Belum ada foto di folder ini.</div>';
+      this.triggerGridAnimation();
       return;
     }
 
     const isAdmin = SessionState.isAdmin();
     grid.innerHTML = this.photos.map((p, idx) => this.buildPhotoCardHtml(p, idx, isAdmin)).join('');
+    this.triggerGridAnimation();
   },
 
   async fallbackThumbnail(imgEl, fileId) {
