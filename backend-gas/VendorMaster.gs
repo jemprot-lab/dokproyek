@@ -84,12 +84,15 @@ function onEditVendorSheet(e) {
 
   // Kolom E (5) = Quota_Limit_GB, Kolom I (9) = Billing_Due_Date
   if (col === 5 || col === 9) {
-    var quotaGb = Number(sheet.getRange(row, 5).getValue() || 0);
-    var usedGb = Number(sheet.getRange(row, 6).getValue() || 0);
+    var quotaGb = parseSafeGbNumber(sheet.getRange(row, 5).getValue(), 5);
+    var usedGb = parseSafeGbNumber(sheet.getRange(row, 6).getValue(), 0);
+    var curStatus = String(sheet.getRange(row, 10).getValue() || '').toUpperCase();
+    var dueObj = parseDmyDate(sheet.getRange(row, 9).getValue());
+    var isPastDue = dueObj && new Date().getTime() > dueObj.getTime();
     if (col === 5) {
       sheet.getRange(row, 11).setValue(false); // Reset Alert_90_Sent
     }
-    if (usedGb < quotaGb) {
+    if (usedGb < quotaGb && !isPastDue && (col === 9 || curStatus === 'QUOTA_FULL')) {
       sheet.getRange(row, 10).setValue('ACTIVE');
     }
   }
@@ -283,11 +286,13 @@ function checkTenantQuotaAndBilling(additionalBytes) {
 
   var usedBytes = t.Used_Storage_GB * BYTES_PER_GB;
   var limitBytes = t.Quota_Limit_GB * BYTES_PER_GB;
-  if (additionalBytes > 0 && (usedBytes + additionalBytes > limitBytes || t.Subscription_Status === 'QUOTA_FULL')) {
-    var rowUpdate = findTenantRow(CONFIG.TENANT_ID);
-    if (rowUpdate && rowUpdate.Subscription_Status !== 'QUOTA_FULL') {
-      rowUpdate._sheet.getRange(rowUpdate._rowIndex, 10).setValue('QUOTA_FULL');
-      cache.remove(cacheKey);
+  if (t.Subscription_Status === 'QUOTA_FULL' || (limitBytes > 0 && usedBytes + additionalBytes > limitBytes)) {
+    if (additionalBytes > 0) {
+      var rowUpdate = findTenantRow(CONFIG.TENANT_ID);
+      if (rowUpdate && String(rowUpdate.Subscription_Status || '').toUpperCase() !== 'QUOTA_FULL') {
+        rowUpdate._sheet.getRange(rowUpdate._rowIndex, 10).setValue('QUOTA_FULL');
+        cache.remove(cacheKey);
+      }
     }
     return {
       allowed: false,
@@ -324,8 +329,8 @@ function recordTenantUploadBytes(addedBytes) {
   var row = findTenantRow(CONFIG.TENANT_ID);
   if (!row) return;
 
-  var newUsedGb = Number(row.Used_Storage_GB || 0) + (addedBytes / BYTES_PER_GB);
-  var limitGb = Number(row.Quota_Limit_GB || 5);
+  var newUsedGb = parseSafeGbNumber(row.Used_Storage_GB, 0) + (addedBytes / BYTES_PER_GB);
+  var limitGb = parseSafeGbNumber(row.Quota_Limit_GB, 5);
   row._sheet.getRange(row._rowIndex, 6).setValue(Number(newUsedGb.toFixed(4)));
 
   if (limitGb > 0 && (newUsedGb / limitGb) >= 0.90 && !row.Alert_90_Sent) {

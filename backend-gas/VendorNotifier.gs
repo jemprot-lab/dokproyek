@@ -108,10 +108,18 @@ function testVendorNotification() {
   return ok;
 }
 
+function safeGbVal_(val, fallback) {
+  if (typeof parseSafeGbNumber === 'function') return parseSafeGbNumber(val, fallback);
+  var n = Number(val);
+  return isNaN(n) ? fallback : n;
+}
+
 function sendQuota90Alert(tenant) {
-  var usedStr = Number(tenant.Used_Storage_GB || 0).toFixed(2).replace('.', ',');
-  var limitStr = Number(tenant.Quota_Limit_GB || 0).toFixed(2).replace('.', ',');
-  var pctStr = (Number(tenant.Used_Storage_GB || 0) / Number(tenant.Quota_Limit_GB || 1) * 100).toFixed(1).replace('.', ',');
+  var usedNum = safeGbVal_(tenant.Used_Storage_GB, 0);
+  var limitNum = safeGbVal_(tenant.Quota_Limit_GB, 1);
+  var usedStr = usedNum.toFixed(2).replace('.', ',');
+  var limitStr = limitNum.toFixed(2).replace('.', ',');
+  var pctStr = (usedNum / (limitNum || 1) * 100).toFixed(1).replace('.', ',');
   var clientWa = String(tenant.No_WA_Kontraktor || '').replace(/[^\d]/g, '');
   var offerText = 'Halo Bapak/Ibu ' + tenant.Nama_Kontraktor
     + ', info kapasitas penyimpanan Cloud foto proyek sudah mencapai 90% (' + usedStr + ' GB dari ' + limitStr
@@ -128,9 +136,11 @@ function sendQuota90Alert(tenant) {
 }
 
 function sendBillingReminderAlert(tenant) {
-  var usedStr = Number(tenant.Used_Storage_GB || 0).toFixed(2).replace('.', ',');
-  var limitStr = Number(tenant.Quota_Limit_GB || 0).toFixed(2).replace('.', ',');
-  var pct = Math.round((Number(tenant.Used_Storage_GB || 0) / Number(tenant.Quota_Limit_GB || 1)) * 100);
+  var usedNum = safeGbVal_(tenant.Used_Storage_GB, 0);
+  var limitNum = safeGbVal_(tenant.Quota_Limit_GB, 1);
+  var usedStr = usedNum.toFixed(2).replace('.', ',');
+  var limitStr = limitNum.toFixed(2).replace('.', ',');
+  var pct = Math.round((usedNum / (limitNum || 1)) * 100);
   var fee = Number(tenant.Monthly_Fee_IDR || 200000).toLocaleString('id-ID');
   var clientWa = String(tenant.No_WA_Kontraktor || '').replace(/[^\d]/g, '');
   var dueStr = typeof formatDueDateDmy === 'function' ? formatDueDateDmy(tenant.Billing_Due_Date) : String(tenant.Billing_Due_Date || '');

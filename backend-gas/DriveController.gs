@@ -33,7 +33,7 @@ function resolveViewerOrUploaderAccess(payload) {
       photoFilter: String(ml.Photo_Filter || 'ALL').toUpperCase(),
       magicLinkInfo: {
         labelPenerima: ml.Label_Penerima,
-        expiryDate: ml.Expiry_Date,
+        expiryDate: formatWibDateTimeStr(ml.Expiry_Date),
         photoFilter: ml.Photo_Filter
       }
     };
@@ -220,6 +220,16 @@ function handleListProjectNames(payload) {
   if (!access.valid) return { status: 'error', code: access.code, message: access.message };
 
   var rows = readSheetRows(CONFIG.SHEETS.PROJECT_CACHE);
+  if (rows.length === 0 && CONFIG.ROOT_FOLDER_ID) {
+    var root = DriveApp.getFolderById(CONFIG.ROOT_FOLDER_ID);
+    var folders = root.getFolders();
+    while (folders.hasNext()) {
+      var pf = folders.next();
+      if (!pf.isTrashed()) syncProjectCacheFromDrive(pf);
+    }
+    rows = readSheetRows(CONFIG.SHEETS.PROJECT_CACHE);
+  }
+
   rows.sort(function (a, b) {
     return String(b.Last_Updated || '').localeCompare(String(a.Last_Updated || ''));
   });
@@ -228,6 +238,17 @@ function handleListProjectNames(payload) {
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i];
     if (String(r.Project_Status || 'ACTIVE').toUpperCase() !== 'ACTIVE') continue;
+    if (access.allowedProjects !== 'ALL') {
+      var projAllowed = access.allowedProjects.indexOf(r.Folder_ID_GDrive) !== -1;
+      if (!projAllowed) {
+        var subs = [];
+        try { subs = JSON.parse(r.Sub_Folders_JSON || '[]'); } catch (e) { subs = []; }
+        var hasSubAllowed = subs.some(function (s) {
+          return s && s.id && access.allowedProjects.indexOf(s.id) !== -1;
+        });
+        if (!hasSubAllowed) continue;
+      }
+    }
     if (r.Nama_Proyek) names.push(String(r.Nama_Proyek));
   }
   return { status: 'success', projectNames: names };
@@ -270,7 +291,22 @@ function handleUploadPhotoRaw(payload) {
 
   return withScriptLock(function () {
     var rootFolder = DriveApp.getFolderById(CONFIG.ROOT_FOLDER_ID);
-    var projectFolder = findOrCreateSubFolder(rootFolder, projectName);
+    var projectFolder = null;
+    if (access.allowedProjects !== 'ALL') {
+      var existingProjIter = rootFolder.getFoldersByName(projectName);
+      while (existingProjIter.hasNext()) {
+        var cand = existingProjIter.next();
+        if (!cand.isTrashed()) {
+          projectFolder = cand;
+          break;
+        }
+      }
+      if (!projectFolder || access.allowedProjects.indexOf(projectFolder.getId()) === -1) {
+        return { status: 'error', code: 'FORBIDDEN', message: 'Anda tidak memiliki izin mengunggah foto ke proyek ini.' };
+      }
+    } else {
+      projectFolder = findOrCreateSubFolder(rootFolder, projectName);
+    }
     var subFolder = findOrCreateSubFolder(projectFolder, subFolderName);
 
     // Anti-Double Upload Check: fileName + fileSize (bytes)
@@ -348,14 +384,23 @@ function handleListPhotos(payload) {
     q += ' and starred = true';
   }
 
-  var response = Drive.Files.list({
-    q: q,
-    pageSize: 200,
-    orderBy: 'name',
-    fields: 'files(id,name,size,mimeType,description,starred,thumbnailLink,webContentLink,createdTime,imageMediaMetadata(time,width,height,cameraMake,cameraModel,exposureTime,aperture,isoSpeed,focalLength,flashUsed,lens,location(latitude,longitude,altitude)))'
-  });
+  var allDriveFiles = [];
+  var pageToken = null;
+  do {
+    var response = Drive.Files.list({
+      q: q,
+      pageSize: 200,
+      pageToken: pageToken,
+      orderBy: 'name',
+      fields: 'nextPageToken, files(id,name,size,mimeType,description,starred,thumbnailLink,webContentLink,createdTime,imageMediaMetadata(time,width,height,cameraMake,cameraModel,exposureTime,aperture,isoSpeed,focalLength,flashUsed,lens,location(latitude,longitude,altitude)))'
+    });
+    if (response.files && response.files.length) {
+      allDriveFiles = allDriveFiles.concat(response.files);
+    }
+    pageToken = response.nextPageToken;
+  } while (pageToken);
 
-  var files = (response.files || []).map(function (f) {
+  var files = allDriveFiles.map(function (f) {
     var meta = f.imageMediaMetadata || {};
     var loc = meta.location || {};
     return {
@@ -405,11 +450,36 @@ function handleGetPhotoBlob(payload) {
   var access = resolveViewerOrUploaderAccess(payload);
   if (!access.valid) return { status: 'error', code: access.code, message: access.message };
 
+  var webSuspendedErr = checkWebViewerSuspended();
+  if (webSuspendedErr) return webSuspendedErr;
+
   var fileId = String(payload.fileId || '').trim();
   if (!fileId) return { status: 'error', message: 'fileId wajib diisi.' };
 
   var file = DriveApp.getFileById(fileId);
   if (file.isTrashed()) return { status: 'error', message: 'Foto sudah dihapus.' };
+
+  if (access.allowedProjects !== 'ALL') {
+    var allowed = false;
+    var parents = file.getParents();
+    while (parents.hasNext() && !allowed) {
+      var sub = parents.next();
+      if (access.allowedProjects.indexOf(sub.getId()) !== -1) {
+        allowed = true;
+        break;
+      }
+      var grandParents = sub.getParents();
+      while (grandParents.hasNext()) {
+        if (access.allowedProjects.indexOf(grandParents.next().getId()) !== -1) {
+          allowed = true;
+          break;
+        }
+      }
+    }
+    if (!allowed) {
+      return { status: 'error', code: 'FORBIDDEN', message: 'Anda tidak memiliki izin mengakses foto ini.' };
+    }
+  }
 
   var blob = null;
   if (payload.preview) {
@@ -454,6 +524,7 @@ function handleAdminFileOps(payload) {
       var targetProject = DriveApp.getFolderById(payload.targetProjectId);
       var targetSub = findOrCreateSubFolder(targetProject, String(payload.targetSubFolderName).trim());
       var movedNames = [];
+      var sourceProjectIds = {};
 
       fileIds.forEach(function (fid) {
         var file = DriveApp.getFileById(fid);
@@ -461,11 +532,21 @@ function handleAdminFileOps(payload) {
         var parents = file.getParents();
         while (parents.hasNext()) {
           var p = parents.next();
-          syncProjectCacheFromDrive(p.getParents().hasNext() ? p.getParents().next() : targetProject);
+          var grand = p.getParents();
+          if (grand.hasNext()) {
+            sourceProjectIds[grand.next().getId()] = true;
+          }
         }
         file.moveTo(targetSub);
       });
 
+      Object.keys(sourceProjectIds).forEach(function (srcId) {
+        if (srcId !== targetProject.getId()) {
+          try {
+            syncProjectCacheFromDrive(DriveApp.getFolderById(srcId));
+          } catch (e) {}
+        }
+      });
       syncProjectCacheFromDrive(targetProject);
       appendAuditLog(auth.user.Username, 'MOVE', movedNames.join(', '), 'Dipindahkan ke ' + targetProject.getName() + ' > ' + targetSub.getName());
       return { status: 'success', message: movedNames.length + ' foto berhasil dipindahkan.' };
@@ -581,9 +662,15 @@ function handleAdminFileOps(payload) {
           var actualBytes = calculateFolderSizeBytesV3(CONFIG.ROOT_FOLDER_ID);
           var actualGb = Number((actualBytes / BYTES_PER_GB).toFixed(4));
           row._sheet.getRange(row._rowIndex, 6).setValue(actualGb);
-          if (actualGb < Number(row.Quota_Limit_GB || 5)) {
-            row._sheet.getRange(row._rowIndex, 10).setValue('ACTIVE');
-            row._sheet.getRange(row._rowIndex, 11).setValue(false);
+          var limitGb = parseSafeGbNumber(row.Quota_Limit_GB, 5);
+          var curStatus = String(row.Subscription_Status || '').toUpperCase();
+          if (actualGb < limitGb) {
+            if (curStatus === 'QUOTA_FULL') {
+              row._sheet.getRange(row._rowIndex, 10).setValue('ACTIVE');
+            }
+            if (limitGb > 0 && (actualGb / limitGb) < 0.90) {
+              row._sheet.getRange(row._rowIndex, 11).setValue(false);
+            }
           }
           CacheService.getScriptCache().remove('TENANT_STATUS_' + CONFIG.TENANT_ID);
         }

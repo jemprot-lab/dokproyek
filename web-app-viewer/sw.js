@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dokproyek-pwa-v30';
+const CACHE_NAME = 'dokproyek-pwa-v31';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -36,6 +36,16 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== location.origin) return;
 
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request))
+    fetch(event.request)
+      .then((networkRes) => {
+        if (networkRes && networkRes.ok && !url.search) {
+          const copy = networkRes.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
+        }
+        return networkRes;
+      })
+      .catch(() =>
+        caches.match(event.request, { ignoreSearch: true }).then((cached) => cached || caches.match('./index.html'))
+      )
   );
 });

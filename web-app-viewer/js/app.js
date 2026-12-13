@@ -164,7 +164,13 @@ const App = {
         return;
       }
 
-      const magicModal = document.getElementById('magic-modal');
+      const splitModal = document.getElementById('split-compare-modal');
+      if (splitModal && !splitModal.classList.contains('hidden')) {
+        LightboxWorkstation.closeSplitCompare();
+        return;
+      }
+
+      const magicModal = document.getElementById('magic-link-modal');
       if (magicModal && !magicModal.classList.contains('hidden')) {
         magicModal.classList.add('hidden');
         return;
@@ -271,12 +277,17 @@ const App = {
   },
 
   async silentRefreshProjectsAndPhotos() {
-    const includeArchived = Boolean(document.getElementById('chk-show-archived')?.checked);
+    const includeArchived = Boolean(document.getElementById('toggle-archived')?.checked);
     const projRes = await callGasApi('SEARCH_PROJECTS', {
       query: '',
       includeArchived,
+      limit: SessionState.isAdmin() ? 200 : 50,
       _silent: true
     });
+    if (projRes && projRes.status === 'error' && projRes.code === 'MAGIC_INVALID') {
+      this.showMagicInvalidLock(projRes.message);
+      return;
+    }
     if (projRes && projRes.status === 'success') {
       const nextAll = projRes.projects || [];
       const prevSig = JSON.stringify(this.allProjects);
@@ -324,7 +335,7 @@ const App = {
     const isAppendOnly =
       addedPhotos.length > 0 &&
       prevIds.length > 0 &&
-      prevIds.every((id) => nextIds.includes(id)) &&
+      prevIds.every((id, i) => nextIds[i] === id) &&
       nextPhotos.length === prevIds.length + addedPhotos.length;
 
     this.photos = nextPhotos;
@@ -376,7 +387,7 @@ const App = {
       const remDays = typeof s.graceDaysRemaining === 'number' ? s.graceDaysRemaining : 7;
       const graceMsg = `⚠️ STATUS SUSPENDED (Jatuh tempo ${dueFormatted || s.billingDueDate}). Upload APK sudah dihentikan. Jika tidak diperpanjang dalam ${remDays} hari, Web App & PWA juga tidak bisa diakses!`;
       banner.className = 'bg-red-600 text-white px-4 py-2.5 text-xs font-bold text-center flex flex-wrap items-center justify-center gap-3 no-print';
-      banner.innerHTML = `<span>${graceMsg}</span><a href="${waLink}" target="_blank" class="px-3 py-1 bg-white text-red-700 rounded-lg">📲 Perpanjang Sekarang</a>`;
+      banner.innerHTML = `<span>${escapeHtml(graceMsg)}</span><a href="${waLink}" target="_blank" class="px-3 py-1 bg-white text-red-700 rounded-lg">📲 Perpanjang Sekarang</a>`;
       banner.classList.remove('hidden');
       if (!sessionStorage.getItem('dokproyek_warn_dismissed')) {
         this.showStorageWarningModal(graceMsg, waLink);
@@ -386,11 +397,11 @@ const App = {
 
     if (!s.allowed || pct >= 100) {
       banner.className = 'bg-red-600 text-white px-4 py-2.5 text-xs font-bold text-center flex flex-wrap items-center justify-center gap-3 no-print';
-      banner.innerHTML = `<span>${s.message || '🚫 Kapasitas penyimpanan penuh!'}</span><a href="${waLink}" target="_blank" class="px-3 py-1 bg-white text-red-700 rounded-lg">📲 Hubungi Penyedia / Upgrade</a>`;
+      banner.innerHTML = `<span>${escapeHtml(s.message || '🚫 Kapasitas penyimpanan penuh!')}</span><a href="${waLink}" target="_blank" class="px-3 py-1 bg-white text-red-700 rounded-lg">📲 Hubungi Penyedia / Upgrade</a>`;
       banner.classList.remove('hidden');
     } else if (pct >= 85) {
       banner.className = 'bg-amber-400 text-slate-900 px-4 py-2 text-xs font-bold text-center flex flex-wrap items-center justify-center gap-3 no-print';
-      banner.innerHTML = `<span>⚠️ Penyimpanan hampir penuh (${Number(s.usedGb).toFixed(2)} GB / ${s.limitGb} GB). Segera hubungi penyedia sebelum upload terhenti.</span><a href="${waLink}" target="_blank" class="px-3 py-1 bg-slate-900 text-white rounded-lg">📲 Upgrade</a>`;
+      banner.innerHTML = `<span>${escapeHtml(`⚠️ Penyimpanan hampir penuh (${Number(s.usedGb).toFixed(2)} GB / ${s.limitGb} GB). Segera hubungi penyedia sebelum upload terhenti.`)}</span><a href="${waLink}" target="_blank" class="px-3 py-1 bg-slate-900 text-white rounded-lg">📲 Upgrade</a>`;
       banner.classList.remove('hidden');
     } else {
       banner.classList.add('hidden');
@@ -500,6 +511,42 @@ const App = {
     }
   },
 
+  showMagicInvalidLock(message) {
+    clearInterval(this._autoRefreshTimer);
+    this._autoRefreshTimer = null;
+    this.allProjects = [];
+    this.projects = [];
+    this.photos = [];
+    this.currentProject = null;
+    this.currentSubFolder = null;
+    this.selectedIds.clear();
+    if (typeof LightboxWorkstation !== 'undefined' && typeof LightboxWorkstation.clearCache === 'function') {
+      LightboxWorkstation.clearCache();
+    }
+    this.updateSelectionBar();
+
+    let overlay = document.getElementById('magic-invalid-overlay');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'magic-invalid-overlay';
+      overlay.className = 'fixed inset-0 z-[70] bg-slate-950/95 flex items-center justify-center p-4 no-print';
+      document.body.appendChild(overlay);
+    }
+    const safeMsg = escapeHtml(message || 'Tautan Magic Link sudah kadaluarsa atau telah dimatikan oleh Admin.');
+    overlay.innerHTML = `
+      <div class="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-2xl border border-amber-300">
+        <div class="px-5 py-4 bg-slate-900 text-amber-400 font-bold text-base flex items-center gap-2">
+          <span>⏳ Tautan Tidak Aktif</span>
+        </div>
+        <div class="p-5 space-y-3 text-sm text-slate-700">
+          <p class="leading-relaxed font-semibold text-red-700">${safeMsg}</p>
+          <p class="text-xs text-slate-500">Silakan hubungi Admin proyek untuk meminta tautan Magic Link baru.</p>
+        </div>
+      </div>
+    `;
+    overlay.classList.remove('hidden');
+  },
+
   formatIndonesianDate(rawDate) {
     if (!rawDate) return '';
     const months = [
@@ -507,10 +554,13 @@ const App = {
       'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
     ];
     const str = String(rawDate).trim();
-    const dmy = str.match(/^(\d{1,2})-(\d{1,2})-(\d{4})$/);
+    const dmy = str.match(/^(\d{1,2})-(\d{1,2})-(\d{4})(?:\s+(\d{1,2}:\d{2})(?::\d{2})?)?$/);
     if (dmy) {
       const mIdx = parseInt(dmy[2], 10) - 1;
-      if (months[mIdx]) return `${parseInt(dmy[1], 10)} ${months[mIdx]} ${dmy[3]}`;
+      if (months[mIdx]) {
+        const base = `${parseInt(dmy[1], 10)} ${months[mIdx]} ${dmy[3]}`;
+        return dmy[4] ? `${base} ${dmy[4]} WIB` : base;
+      }
     }
     const parsed = new Date(str);
     if (!isNaN(parsed.getTime())) {
@@ -530,6 +580,10 @@ const App = {
     });
 
     if (res.status !== 'success') {
+      if (res.code === 'MAGIC_INVALID') {
+        this.showMagicInvalidLock(res.message);
+        return;
+      }
       UiFeedback.toast(res.message || 'Gagal memuat proyek.', 'error');
       return;
     }
@@ -539,13 +593,29 @@ const App = {
       banner.classList.remove('hidden');
       const expLabel = this.formatIndonesianDate(res.magicLinkInfo.expiryDate) || res.magicLinkInfo.expiryDate;
       banner.textContent = `🔗 Akses Tamu: ${res.magicLinkInfo.labelPenerima} (Aktif s/d ${expLabel})`;
+      if (String(res.magicLinkInfo.photoFilter || '').toUpperCase() === 'STARRED_ONLY') {
+        document.getElementById('btn-filter-star')?.classList.add('hidden');
+      }
     }
 
+    const activeProjId = this.currentProject?.folderId || null;
+    const activeSubId = this.currentSubFolder?.subId || null;
     this.allProjects = res.projects || [];
+    if (activeProjId) {
+      this.currentProject = this.allProjects.find((p) => p.folderId === activeProjId) || null;
+      if (this.currentProject && activeSubId) {
+        this.currentSubFolder =
+          (this.currentProject.subFolders || []).find((s) => s.subId === activeSubId) || null;
+      } else {
+        this.currentSubFolder = null;
+      }
+    }
     this.filterProjectsLocally();
 
     if (this.projects.length > 0 && !this.currentProject) {
       this.selectProject(this.projects[0].folderId);
+    } else if (this.currentProject && !this.currentSubFolder) {
+      this.renderSubFolderCards();
     }
   },
 
@@ -603,7 +673,7 @@ const App = {
         subsHtml = `<div class="mt-2 pl-3 border-l-2 border-amber-400 space-y-1">
             ${pageSubs.map((s) => `
               <button onclick="App.selectSubFolder('${s.subId}')" class="w-full text-left px-2.5 py-2 rounded-lg text-xs flex justify-between items-center ${this.currentSubFolder?.subId === s.subId ? 'bg-amber-500 text-slate-900 font-bold' : 'text-slate-600 hover:bg-slate-100'}">
-                <span class="truncate">${s.subName}</span>
+                <span class="truncate">${escapeHtml(s.subName)}</span>
                 <span class="ml-2 text-[11px] opacity-75">${s.count}</span>
               </button>
             `).join('') || '<div class="text-xs text-slate-400 py-1">Belum ada folder tanggal.</div>'}
@@ -614,7 +684,7 @@ const App = {
       return `
         <div class="p-2.5 rounded-xl border ${isExpanded ? 'border-amber-500 bg-amber-50/40' : 'border-slate-200 bg-white'}">
           <div class="flex items-center justify-between gap-2 cursor-pointer" onclick="App.selectProject('${p.folderId}')">
-            <span class="font-semibold text-sm text-slate-900 truncate">${isExpanded ? '📂' : '📁'} ${p.projectName}</span>
+            <span class="font-semibold text-sm text-slate-900 truncate">${isExpanded ? '📂' : '📁'} ${escapeHtml(p.projectName)}</span>
             ${statusBadge}
           </div>
           ${subsHtml}
@@ -637,13 +707,13 @@ const App = {
   },
 
   changeProjectPage(delta) {
-    this.projectPage += delta;
+    this.projectPage = Math.max(1, this.projectPage + delta);
     this.renderSidebarProjects();
     this.renderMobileProjectSwitcher();
   },
 
   changeSubPage(delta) {
-    this.subPage += delta;
+    this.subPage = Math.max(1, this.subPage + delta);
     this.renderSidebarProjects();
     this.renderMobileProjectSwitcher();
   },
@@ -662,7 +732,7 @@ const App = {
       <div class="flex gap-2 overflow-x-auto pb-1">
         ${this.projects.map((p) => {
           const active = this.currentProject?.folderId === p.folderId;
-          return `<button onclick="App.selectProject('${p.folderId}', true)" class="px-3.5 py-2 rounded-xl text-xs shrink-0 border transition ${active ? 'bg-amber-500 border-amber-600 text-slate-900 font-bold shadow-sm' : 'bg-white border-slate-300 text-slate-700 font-medium hover:bg-slate-50'}">📁 ${p.projectName}</button>`;
+          return `<button onclick="App.selectProject('${p.folderId}', true)" class="px-3.5 py-2 rounded-xl text-xs shrink-0 border transition ${active ? 'bg-amber-500 border-amber-600 text-slate-900 font-bold shadow-sm' : 'bg-white border-slate-300 text-slate-700 font-medium hover:bg-slate-50'}">📁 ${escapeHtml(p.projectName)}</button>`;
         }).join('')}
       </div>
     `;
@@ -676,10 +746,16 @@ const App = {
     }
     this.expandedProjectId = folderId;
     this.subPage = 1;
-    this.currentProject = this.projects.find((p) => p.folderId === folderId) || null;
+    this.currentProject =
+      this.projects.find((p) => p.folderId === folderId) ||
+      this.allProjects.find((p) => p.folderId === folderId) ||
+      null;
     this.currentSubFolder = null;
     this.photos = [];
     this.selectedIds.clear();
+    if (typeof LightboxWorkstation !== 'undefined' && typeof LightboxWorkstation.clearCache === 'function') {
+      LightboxWorkstation.clearCache();
+    }
     this.updateSelectionBar();
     this.renderSidebarProjects();
     this.renderMobileProjectSwitcher();
@@ -738,7 +814,7 @@ const App = {
             ${uploaderBadge}
           </div>
         </div>
-        ${isAdmin ? `<button onclick="event.stopPropagation(); App.hideFolderTooltip(); App.onDeleteSubFolder('${s.subId}', '${s.subName.replace(/'/g, "\\'")}')" title="Hapus folder keterangan" class="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold shrink-0">🗑️</button>` : ''}
+        ${isAdmin ? `<button onclick="event.stopPropagation(); App.hideFolderTooltip(); App.onDeleteSubFolder('${s.subId}')" title="Hapus folder keterangan" class="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold shrink-0">🗑️</button>` : ''}
       </div>
     `;
     }).join('');
@@ -817,6 +893,9 @@ const App = {
       this.pushHistoryState('photos');
     }
     this.selectedIds.clear();
+    if (typeof LightboxWorkstation !== 'undefined' && typeof LightboxWorkstation.clearCache === 'function') {
+      LightboxWorkstation.clearCache();
+    }
     this.updateSelectionBar();
     this.renderSidebarProjects();
     if (window.innerWidth < 768) {
@@ -845,12 +924,18 @@ const App = {
     if (res.status === 'success') {
       this.photos = res.photos || [];
       this.renderPhotoGrid();
+    } else if (res.code === 'MAGIC_INVALID') {
+      this.showMagicInvalidLock(res.message);
+    } else {
+      document.getElementById('photo-grid').innerHTML =
+        `<div class="col-span-full text-center py-12 text-red-500">${escapeHtml(res.message || 'Gagal memuat foto.')}</div>`;
     }
   },
 
   toggleStarFilter() {
     this.onlyStarred = !this.onlyStarred;
     const btn = document.getElementById('btn-filter-star');
+    btn.classList.toggle('bg-white', !this.onlyStarred);
     btn.classList.toggle('bg-amber-500', this.onlyStarred);
     btn.classList.toggle('text-slate-900', this.onlyStarred);
     this.loadPhotos();
@@ -865,7 +950,7 @@ const App = {
     return `
       <div data-photo-id="${p.id}" class="bg-white rounded-xl border ${checked ? 'border-amber-500 ring-2 ring-amber-400' : 'border-slate-200'} overflow-hidden shadow-sm flex flex-col">
         <div class="relative aspect-[4/3] bg-slate-900 cursor-pointer" onclick="LightboxWorkstation.open(App.photos, ${idx})">
-          <img src="${p.thumbnailUrl || p.previewUrl}" onerror="App.fallbackThumbnail(this, '${p.id}')" loading="lazy" alt="${p.name}" class="w-full h-full object-cover">
+          <img src="${escapeHtml(p.thumbnailUrl || p.previewUrl)}" onerror="App.fallbackThumbnail(this, '${p.id}')" loading="lazy" alt="${escapeHtml(p.name)}" class="w-full h-full object-cover">
           <div class="absolute top-2 left-2 flex gap-1" onclick="event.stopPropagation()">
             <input type="checkbox" ${checked ? 'checked' : ''} onchange="App.toggleSelect('${p.id}')" class="w-5 h-5 accent-amber-500 rounded cursor-pointer">
           </div>
@@ -874,14 +959,14 @@ const App = {
         </div>
         <div class="p-2.5 flex-1 flex flex-col justify-between gap-1.5">
           <div>
-            <div class="text-xs font-bold text-slate-800 truncate">${p.name}</div>
-            <div class="text-[11px] font-mono-code text-slate-500">${p.takenTime || '-'}</div>
-            ${p.caption ? `<div class="text-xs text-slate-600 mt-1 line-clamp-2">📝 ${p.caption}</div>` : ''}
+            <div class="text-xs font-bold text-slate-800 truncate">${escapeHtml(p.name)}</div>
+            <div class="text-[11px] font-mono-code text-slate-500">${escapeHtml(p.takenTime || '-')}</div>
+            ${p.caption ? `<div class="text-xs text-slate-600 mt-1 line-clamp-2">📝 ${escapeHtml(p.caption)}</div>` : ''}
           </div>
           ${isAdmin ? `
             <div class="flex gap-1 pt-1 border-t border-slate-100">
               <button onclick="App.onToggleStar('${p.id}', ${p.starred})" class="flex-1 py-1 text-xs rounded bg-slate-100 hover:bg-amber-100">${p.starred ? '★ Bintang' : '☆ Bintang'}</button>
-              <button onclick="App.onEditCaption('${p.id}', '${(p.caption || '').replace(/'/g, "\\'")}')" class="flex-1 py-1 text-xs rounded bg-slate-100 hover:bg-slate-200">📝 Catatan</button>
+              <button onclick="App.onEditCaption('${p.id}')" class="flex-1 py-1 text-xs rounded bg-slate-100 hover:bg-slate-200">📝 Catatan</button>
             </div>
           ` : ''}
         </div>
@@ -956,7 +1041,10 @@ const App = {
   },
 
   async onEditCaption(fileId, currentCaption) {
-    if (await AdminManager.editCaption(fileId, currentCaption)) {
+    const caption = currentCaption !== undefined
+      ? currentCaption
+      : (this.photos.find((p) => p.id === fileId)?.caption || '');
+    if (await AdminManager.editCaption(fileId, caption)) {
       await this.loadPhotos();
     }
   },
@@ -986,6 +1074,8 @@ const App = {
       this.currentSubFolder = null;
       this.expandedProjectId = null;
       this.photos = [];
+      this.selectedIds.clear();
+      this.updateSelectionBar();
       await this.loadProjects(false);
       this.renderSubFolderCards();
     }
@@ -1000,10 +1090,15 @@ const App = {
   },
 
   async onDeleteSubFolder(subId, subName) {
-    if (await AdminManager.deleteFolder(subId, subName, false)) {
+    const resolvedName = subName ||
+      (this.currentProject?.subFolders || []).find((s) => s.subId === subId)?.subName ||
+      subId;
+    if (await AdminManager.deleteFolder(subId, resolvedName, false)) {
       const activeProjId = this.currentProject?.folderId;
       this.currentSubFolder = null;
       this.photos = [];
+      this.selectedIds.clear();
+      this.updateSelectionBar();
       await this.loadProjects(false);
       if (activeProjId) {
         this.currentProject = this.allProjects.find((p) => p.folderId === activeProjId) || null;
@@ -1026,11 +1121,13 @@ const App = {
 
   async onBatchZip() {
     const statusEl = document.getElementById('export-status');
+    const withWatermark = Boolean(document.getElementById('chk-export-watermark')?.checked);
     await ExportEngine.downloadBatchZip(
       this.getSelectedPhotos(),
       this.currentProject?.projectName,
       this.currentSubFolder?.subName,
-      (msg) => { statusEl.textContent = msg; }
+      (msg) => { statusEl.textContent = msg; },
+      withWatermark
     );
   },
 
@@ -1265,7 +1362,7 @@ const App = {
 
   openProjectFromMap(folderId) {
     this.closePhotoMapModal();
-    this.selectProject(folderId);
+    this.selectProject(folderId, true);
   },
 
   closePhotoMapModal() {
@@ -1295,6 +1392,7 @@ const App = {
     if (await AdminManager.softDeleteFiles(ids)) {
       this.selectedIds.clear();
       this.updateSelectionBar();
+      await this.loadProjects(false);
       await this.loadPhotos();
     }
   }

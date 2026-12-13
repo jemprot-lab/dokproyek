@@ -13,13 +13,13 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.lifecycleScope
 import com.kontraktor.dokproyek.uploader.services.RawFileStreamer
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -36,6 +36,8 @@ class LoginActivity : AppCompatActivity() {
         const val KEY_USERNAME = "username"
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -46,17 +48,22 @@ class LoginActivity : AppCompatActivity() {
             return
         }
 
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.parseColor("#0F172A"))
+        }
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setBackgroundColor(Color.parseColor("#0F172A"))
-            setPadding(48, 48, 48, 48)
+            setPadding(dp(20), dp(20), dp(20), dp(20))
         }
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.WHITE)
-            setPadding(48, 56, 48, 56)
+            setPadding(dp(20), dp(24), dp(20), dp(24))
         }
 
         val title = TextView(this).apply {
@@ -71,13 +78,13 @@ class LoginActivity : AppCompatActivity() {
             textSize = 14f
             setTextColor(Color.parseColor("#64748B"))
             gravity = Gravity.CENTER
-            setPadding(0, 12, 0, 32)
+            setPadding(0, dp(6), 0, dp(16))
         }
 
         val etUsername = EditText(this).apply {
             hint = "Nama Akun (contoh: mandor_agus)"
             textSize = 16f
-            minHeight = 140
+            minHeight = dp(52)
         }
 
         val etPin = EditText(this).apply {
@@ -85,14 +92,14 @@ class LoginActivity : AppCompatActivity() {
             textSize = 20f
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
             filters = arrayOf(InputFilter.LengthFilter(6))
-            minHeight = 140
+            minHeight = dp(52)
         }
 
         val tvError = TextView(this).apply {
             textSize = 14f
             setTextColor(Color.parseColor("#EF4444"))
             visibility = View.GONE
-            setPadding(0, 12, 0, 12)
+            setPadding(0, dp(8), 0, dp(8))
         }
 
         val btnLogin = Button(this).apply {
@@ -100,7 +107,7 @@ class LoginActivity : AppCompatActivity() {
             textSize = 16f
             setBackgroundColor(Color.parseColor("#F59E0B"))
             setTextColor(Color.parseColor("#0F172A"))
-            minHeight = 148
+            minHeight = dp(54)
         }
 
         btnLogin.setOnClickListener {
@@ -116,7 +123,7 @@ class LoginActivity : AppCompatActivity() {
             btnLogin.text = "⏳ Sedang memeriksa..."
             tvError.visibility = View.GONE
 
-            CoroutineScope(Dispatchers.IO).launch {
+            lifecycleScope.launch(Dispatchers.IO) {
                 try {
                     val deviceId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
                         ?.trim()
@@ -133,12 +140,24 @@ class LoginActivity : AppCompatActivity() {
                         .post(payload.toString().toRequestBody("text/plain;charset=utf-8".toMediaType()))
                         .build()
 
-                    val respStr = RawFileStreamer.httpClient.newCall(req).execute().body?.string() ?: "{}"
-                    val json = JSONObject(respStr)
+                    val json = RawFileStreamer.httpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            throw java.io.IOException("Server HTTP ${resp.code}")
+                        }
+                        JSONObject(resp.body?.string() ?: "{}")
+                    }
 
                     withContext(Dispatchers.Main) {
                         if (json.optString("status") == "success") {
                             val userObj = json.getJSONObject("user")
+                            val role = userObj.optString("role", "").uppercase()
+                            if (role != "UPLOADER" && role != "ADMIN") {
+                                tvError.text = "Akun dengan role $role tidak diizinkan login di APK Uploader."
+                                tvError.visibility = View.VISIBLE
+                                btnLogin.isEnabled = true
+                                btnLogin.text = "MASUK SEKARANG"
+                                return@withContext
+                            }
                             prefs.edit()
                                 .putString(KEY_AUTH_TOKEN, userObj.getString("authToken"))
                                 .putString(KEY_USERNAME, userObj.getString("username"))
@@ -169,12 +188,13 @@ class LoginActivity : AppCompatActivity() {
         card.addView(tvError)
         card.addView(btnLogin)
         root.addView(card)
+        scroll.addView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(48 + bars.left, 48 + bars.top, 48 + bars.right, 48 + bars.bottom)
+            v.setPadding(dp(20) + bars.left, dp(20) + bars.top, dp(20) + bars.right, dp(20) + bars.bottom)
             insets
         }
-        setContentView(root)
+        setContentView(scroll)
     }
 
     private fun goToMain() {

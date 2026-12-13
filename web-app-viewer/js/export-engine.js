@@ -13,10 +13,12 @@ const ExportEngine = {
     });
   },
 
-  async preparePhotoImage(base64Data, mimeType, photo, withWatermark) {
-    const rawDataUrl = `data:${mimeType || 'image/jpeg'};base64,${base64Data}`;
+  async preparePhotoImage(base64Data, mimeType, photo, withWatermark, forceJpeg = false) {
+    const safeMime = mimeType || 'image/jpeg';
+    const rawDataUrl = `data:${safeMime};base64,${base64Data}`;
     const img = await this.loadImageElement(rawDataUrl);
-    if (!withWatermark) {
+    const isJpeg = /image\/jpe?g/i.test(safeMime);
+    if (!withWatermark && (!forceJpeg || isJpeg)) {
       return { dataUrl: rawDataUrl, width: img.naturalWidth || 4, height: img.naturalHeight || 3 };
     }
 
@@ -24,33 +26,37 @@ const ExportEngine = {
     canvas.width = img.naturalWidth;
     canvas.height = img.naturalHeight;
     const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(img, 0, 0);
 
-    const lines = [];
-    if (photo.takenTime) lines.push(`Waktu: ${photo.takenTime}`);
-    if (photo.gps) lines.push(`GPS: ${photo.gps.lat.toFixed(5)}, ${photo.gps.lng.toFixed(5)}`);
-    if (!lines.length) lines.push(photo.name || 'DokProyek');
+    if (withWatermark) {
+      const lines = [];
+      if (photo.takenTime) lines.push(`Waktu: ${photo.takenTime}`);
+      if (photo.gps) lines.push(`GPS: ${photo.gps.lat.toFixed(5)}, ${photo.gps.lng.toFixed(5)}`);
+      if (!lines.length) lines.push(photo.name || 'DokProyek');
 
-    const fontSize = Math.max(14, Math.round(Math.min(canvas.width, canvas.height) * 0.024));
-    const padX = Math.round(fontSize * 0.7);
-    const padY = Math.round(fontSize * 0.5);
-    const lineH = Math.round(fontSize * 1.35);
-    ctx.font = `bold ${fontSize}px sans-serif`;
+      const fontSize = Math.max(14, Math.round(Math.min(canvas.width, canvas.height) * 0.024));
+      const padX = Math.round(fontSize * 0.7);
+      const padY = Math.round(fontSize * 0.5);
+      const lineH = Math.round(fontSize * 1.35);
+      ctx.font = `bold ${fontSize}px sans-serif`;
 
-    const maxTextW = Math.max(...lines.map((l) => ctx.measureText(l).width));
-    const boxW = maxTextW + padX * 2;
-    const boxH = lines.length * lineH + padY * 2;
-    const margin = Math.round(fontSize * 0.8);
-    const bx = margin;
-    const by = canvas.height - boxH - margin;
+      const maxTextW = Math.max(...lines.map((l) => ctx.measureText(l).width));
+      const boxW = maxTextW + padX * 2;
+      const boxH = lines.length * lineH + padY * 2;
+      const margin = Math.round(fontSize * 0.8);
+      const bx = margin;
+      const by = canvas.height - boxH - margin;
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-    ctx.fillRect(bx, by, boxW, boxH);
-    ctx.fillStyle = '#F8FAFC';
-    ctx.textBaseline = 'top';
-    lines.forEach((line, idx) => {
-      ctx.fillText(line, bx + padX, by + padY + idx * lineH);
-    });
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+      ctx.fillRect(bx, by, boxW, boxH);
+      ctx.fillStyle = '#F8FAFC';
+      ctx.textBaseline = 'top';
+      lines.forEach((line, idx) => {
+        ctx.fillText(line, bx + padX, by + padY + idx * lineH);
+      });
+    }
 
     return {
       dataUrl: canvas.toDataURL('image/jpeg', 0.92),
@@ -80,17 +86,18 @@ const ExportEngine = {
           blob = new Blob([new Uint8Array(byteNumbers)], { type: res.mimeType || 'image/jpeg' });
         }
         const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
+        const blobUrl = URL.createObjectURL(blob);
+        a.href = blobUrl;
         a.download = res.fileName || p.name;
         a.click();
-        URL.revokeObjectURL(a.href);
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
         await new Promise((r) => setTimeout(r, 300));
       }
     }
     if (onProgress) onProgress('');
   },
 
-  async downloadBatchZip(selectedPhotos, projectName, subFolderName, onProgress) {
+  async downloadBatchZip(selectedPhotos, projectName, subFolderName, onProgress, withWatermark = false) {
     if (!selectedPhotos.length) return;
     if (typeof JSZip === 'undefined') {
       alert('Library JSZip belum termuat.');
@@ -103,7 +110,13 @@ const ExportEngine = {
       if (onProgress) onProgress(`Mengunduh ${i + 1}/${selectedPhotos.length}: ${p.name}...`);
       const res = await callGasApi('GET_PHOTO_BLOB', { fileId: p.id });
       if (res.status === 'success' && res.base64Data) {
-        zip.file(res.fileName || p.name, res.base64Data, { base64: true });
+        if (withWatermark) {
+          const prepped = await this.preparePhotoImage(res.base64Data, res.mimeType, p, true, true);
+          const b64 = prepped.dataUrl.split(',')[1] || res.base64Data;
+          zip.file(res.fileName || p.name, b64, { base64: true });
+        } else {
+          zip.file(res.fileName || p.name, res.base64Data, { base64: true });
+        }
       }
     }
 
@@ -112,10 +125,11 @@ const ExportEngine = {
     const safeName = `${projectName || 'Proyek'}_${subFolderName || 'Foto'}.zip`.replace(/[^\w.-]+/g, '_');
 
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    const blobUrl = URL.createObjectURL(blob);
+    a.href = blobUrl;
     a.download = safeName;
     a.click();
-    URL.revokeObjectURL(a.href);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
     if (onProgress) onProgress('');
   },
 
@@ -157,7 +171,7 @@ const ExportEngine = {
       doc.rect(x, y, boxW, boxH, 'FD');
 
       try {
-        const prepped = await this.preparePhotoImage(res.base64Data, res.mimeType, p, withWatermark);
+        const prepped = await this.preparePhotoImage(res.base64Data, res.mimeType, p, withWatermark, true);
         const ratio = prepped.width / Math.max(1, prepped.height);
         let drawW = boxW;
         let drawH = boxW / ratio;
@@ -196,7 +210,7 @@ const ExportEngine = {
       if (col === 2) {
         col = 0;
         y += 96;
-        if (y > 245 && i < selectedPhotos.length - 1) {
+        if (y + 88 > 280 && i < selectedPhotos.length - 1) {
           doc.addPage();
           y = 18;
         }

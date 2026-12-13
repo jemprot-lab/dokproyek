@@ -98,88 +98,102 @@ const UiFeedback = {
     }, 3200);
   },
 
+  _dialogChain: Promise.resolve(),
+
+  _enqueueDialog(fn) {
+    const run = this._dialogChain.then(fn, fn);
+    this._dialogChain = run.then(() => {}, () => {});
+    return run;
+  },
+
   alert(message, title = 'Informasi') {
-    this._ensureNodes();
-    return new Promise((resolve) => {
-      const modal = document.getElementById('ui-dialog-modal');
-      const titleEl = document.getElementById('ui-dialog-title');
-      const msgEl = document.getElementById('ui-dialog-message');
-      const inputEl = document.getElementById('ui-dialog-input');
-      const actionsEl = document.getElementById('ui-dialog-actions');
+    return this._enqueueDialog(() => {
+      this._ensureNodes();
+      return new Promise((resolve) => {
+        const modal = document.getElementById('ui-dialog-modal');
+        const titleEl = document.getElementById('ui-dialog-title');
+        const msgEl = document.getElementById('ui-dialog-message');
+        const inputEl = document.getElementById('ui-dialog-input');
+        const actionsEl = document.getElementById('ui-dialog-actions');
 
-      titleEl.textContent = title;
-      msgEl.textContent = message;
-      inputEl.classList.add('hidden');
-      actionsEl.innerHTML = '<button id="ui-dlg-ok" class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-900 text-xs font-bold">OK</button>';
+        titleEl.textContent = title;
+        msgEl.textContent = message;
+        inputEl.classList.add('hidden');
+        actionsEl.innerHTML = '<button id="ui-dlg-ok" class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-900 text-xs font-bold">OK</button>';
 
-      modal.classList.remove('hidden');
-      const close = () => {
-        modal.classList.add('hidden');
-        resolve();
-      };
-      document.getElementById('ui-dlg-ok').onclick = close;
+        modal.classList.remove('hidden');
+        const close = () => {
+          modal.classList.add('hidden');
+          resolve();
+        };
+        document.getElementById('ui-dlg-ok').onclick = close;
+      });
     });
   },
 
   confirm(message, title = 'Konfirmasi') {
-    this._ensureNodes();
-    return new Promise((resolve) => {
-      const modal = document.getElementById('ui-dialog-modal');
-      const titleEl = document.getElementById('ui-dialog-title');
-      const msgEl = document.getElementById('ui-dialog-message');
-      const inputEl = document.getElementById('ui-dialog-input');
-      const actionsEl = document.getElementById('ui-dialog-actions');
+    return this._enqueueDialog(() => {
+      this._ensureNodes();
+      return new Promise((resolve) => {
+        const modal = document.getElementById('ui-dialog-modal');
+        const titleEl = document.getElementById('ui-dialog-title');
+        const msgEl = document.getElementById('ui-dialog-message');
+        const inputEl = document.getElementById('ui-dialog-input');
+        const actionsEl = document.getElementById('ui-dialog-actions');
 
-      titleEl.textContent = title;
-      msgEl.textContent = message;
-      inputEl.classList.add('hidden');
-      actionsEl.innerHTML = `
-        <button id="ui-dlg-cancel" class="px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-semibold">Batal</button>
-        <button id="ui-dlg-ok" class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-900 text-xs font-bold">Ya, Lanjutkan</button>
-      `;
+        titleEl.textContent = title;
+        msgEl.textContent = message;
+        inputEl.classList.add('hidden');
+        actionsEl.innerHTML = `
+          <button id="ui-dlg-cancel" class="px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-semibold">Batal</button>
+          <button id="ui-dlg-ok" class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-900 text-xs font-bold">Ya, Lanjutkan</button>
+        `;
 
-      modal.classList.remove('hidden');
-      document.getElementById('ui-dlg-cancel').onclick = () => {
-        modal.classList.add('hidden');
-        resolve(false);
-      };
-      document.getElementById('ui-dlg-ok').onclick = () => {
-        modal.classList.add('hidden');
-        resolve(true);
-      };
+        modal.classList.remove('hidden');
+        document.getElementById('ui-dlg-cancel').onclick = () => {
+          modal.classList.add('hidden');
+          resolve(false);
+        };
+        document.getElementById('ui-dlg-ok').onclick = () => {
+          modal.classList.add('hidden');
+          resolve(true);
+        };
+      });
     });
   },
 
   prompt(message, defaultValue = '', title = 'Masukkan Data') {
-    this._ensureNodes();
-    return new Promise((resolve) => {
-      const modal = document.getElementById('ui-dialog-modal');
-      const titleEl = document.getElementById('ui-dialog-title');
-      const msgEl = document.getElementById('ui-dialog-message');
-      const inputEl = document.getElementById('ui-dialog-input');
-      const actionsEl = document.getElementById('ui-dialog-actions');
+    return this._enqueueDialog(() => {
+      this._ensureNodes();
+      return new Promise((resolve) => {
+        const modal = document.getElementById('ui-dialog-modal');
+        const titleEl = document.getElementById('ui-dialog-title');
+        const msgEl = document.getElementById('ui-dialog-message');
+        const inputEl = document.getElementById('ui-dialog-input');
+        const actionsEl = document.getElementById('ui-dialog-actions');
 
-      titleEl.textContent = title;
-      msgEl.textContent = message;
-      inputEl.classList.remove('hidden');
-      inputEl.value = defaultValue || '';
-      actionsEl.innerHTML = `
-        <button id="ui-dlg-cancel" class="px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-semibold">Batal</button>
-        <button id="ui-dlg-ok" class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-900 text-xs font-bold">Simpan</button>
-      `;
+        titleEl.textContent = title;
+        msgEl.textContent = message;
+        inputEl.classList.remove('hidden');
+        inputEl.value = defaultValue || '';
+        actionsEl.innerHTML = `
+          <button id="ui-dlg-cancel" class="px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-semibold">Batal</button>
+          <button id="ui-dlg-ok" class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-900 text-xs font-bold">Simpan</button>
+        `;
 
-      modal.classList.remove('hidden');
-      setTimeout(() => inputEl.focus(), 50);
+        modal.classList.remove('hidden');
+        setTimeout(() => inputEl.focus(), 50);
 
-      const finish = (val) => {
-        modal.classList.add('hidden');
-        resolve(val);
-      };
-      document.getElementById('ui-dlg-cancel').onclick = () => finish(null);
-      document.getElementById('ui-dlg-ok').onclick = () => finish(inputEl.value);
-      inputEl.onkeydown = (e) => {
-        if (e.key === 'Enter') finish(inputEl.value);
-      };
+        const finish = (val) => {
+          modal.classList.add('hidden');
+          resolve(val);
+        };
+        document.getElementById('ui-dlg-cancel').onclick = () => finish(null);
+        document.getElementById('ui-dlg-ok').onclick = () => finish(inputEl.value);
+        inputEl.onkeydown = (e) => {
+          if (e.key === 'Enter') finish(inputEl.value);
+        };
+      });
     });
   },
 
@@ -221,9 +235,14 @@ const UiFeedback = {
     modal.classList.remove('hidden');
 
     document.getElementById('ui-wa-close').onclick = () => modal.classList.add('hidden');
-    document.getElementById('ui-wa-copy').onclick = () => {
-      navigator.clipboard.writeText(textEl.value);
-      this.toast('Pesan Magic Link disalin! Tinggal tempel di WhatsApp.', 'success');
+    document.getElementById('ui-wa-copy').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(textEl.value);
+        this.toast('Pesan Magic Link disalin! Tinggal tempel di WhatsApp.', 'success');
+      } catch {
+        textEl.select();
+        this.toast('Gagal menyalin otomatis. Silakan salin manual dari kotak teks.', 'warning');
+      }
     };
     document.getElementById('ui-wa-open').onclick = () => {
       let phone = phoneEl.value.replace(/[^\d]/g, '');

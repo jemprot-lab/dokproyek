@@ -9,6 +9,8 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -19,6 +21,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
@@ -46,11 +50,13 @@ import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.exifinterface.media.ExifInterface
+import androidx.lifecycle.lifecycleScope
 import com.kontraktor.dokproyek.uploader.services.RawFileStreamer
 import com.kontraktor.dokproyek.uploader.services.UploadForegroundService
 import com.kontraktor.dokproyek.uploader.ui.components.ExifBadge
-import kotlinx.coroutines.CoroutineScope
+import com.kontraktor.dokproyek.uploader.ui.components.ExifInspectionResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -89,6 +95,13 @@ class MainActivity : AppCompatActivity() {
     private var pendingCameraUri: Uri? = null
     private var pendingCameraFile: java.io.File? = null
     private var lastCameraLocation: Location? = null
+    private var activeLocationListener: LocationListener? = null
+    private val locationTimeoutHandler = Handler(Looper.getMainLooper())
+    private val locationTimeoutRunnable = Runnable { stopLocationWarmUp() }
+    private var isStorageBlocked: Boolean = false
+    private var refreshUiJob: Job? = null
+    private val thumbCache = LinkedHashMap<String, Bitmap?>(32, 0.75f, true)
+    private val metaCache = HashMap<String, Pair<String, ExifInspectionResult>>()
 
     private val cameraLauncher = registerForActivityResult(
         ActivityResultContracts.TakePicture()
@@ -100,9 +113,17 @@ class MainActivity : AppCompatActivity() {
         pendingCameraFile = null
         if (saved && uri != null) {
             if (file != null && file.exists()) {
-                injectExifGpsAndTime(file)
-            }
-            if (selectedUris.none { it.toString() == uri.toString() }) {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    injectExifGpsAndTime(file)
+                    withContext(Dispatchers.Main) {
+                        if (selectedUris.none { it.toString() == uri.toString() }) {
+                            selectedUris.add(uri)
+                        }
+                        metaCache.remove(uri.toString())
+                        refreshSelectedPhotosUi()
+                    }
+                }
+            } else if (selectedUris.none { it.toString() == uri.toString() }) {
                 selectedUris.add(uri)
                 refreshSelectedPhotosUi()
             }
@@ -124,7 +145,16 @@ class MainActivity : AppCompatActivity() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
-        if (results.values.any { !it }) {
+        val hasPartialMedia = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+        val missingCritical = results.any { (perm, granted) ->
+            if (granted) return@any false
+            if (perm == Manifest.permission.READ_MEDIA_IMAGES && hasPartialMedia) return@any false
+            if (perm == Manifest.permission.POST_NOTIFICATIONS) return@any false
+            if (perm == Manifest.permission.ACCESS_MEDIA_LOCATION) return@any false
+            true
+        }
+        if (missingCritical) {
             showPermissionSettingsDialog()
         }
     }
@@ -154,29 +184,15 @@ class MainActivity : AppCompatActivity() {
                     val percent = intent.getIntExtra("percent", 0)
                     val isDone = intent.getBooleanExtra("isDone", false)
                     val hasErr = intent.getBooleanExtra("hasNetworkError", false)
-                    applyUploadUiState(msg, percent, isDone, hasErr)
+                    val failedUris = intent.getStringArrayListExtra("failedUris")
+                    applyUploadUiState(msg, percent, isDone, hasErr, failedUris)
                 }
                 UploadForegroundService.ACTION_QUOTA_BLOCKED -> {
                     val msg = intent.getStringExtra("message") ?: "🚫 Penyimpanan kantor sudah penuh."
-                    progressUpload.visibility = View.GONE
-                    tvStorageBanner.visibility = View.VISIBLE
-                    tvStorageBanner.text = msg
-                    tvStorageBanner.setBackgroundColor(Color.parseColor("#FEE2E2"))
-                    tvStorageBanner.setTextColor(Color.parseColor("#991B1B"))
-                    btnUpload.isEnabled = false
-                    btnUpload.text = "🔒 PENYIMPANAN PENUH"
+                    applyQuotaBlockedUi(msg)
                 }
                 UploadForegroundService.ACTION_REVOKED -> {
-                    getSharedPreferences(LoginActivity.PREFS_NAME, Context.MODE_PRIVATE)
-                        .edit().clear().apply()
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("🔒 Akses Ditutup")
-                        .setMessage("Akses HP ini sudah ditutup Admin.")
-                        .setCancelable(false)
-                        .setPositiveButton("OK") { _, _ ->
-                            startActivity(Intent(this@MainActivity, LoginActivity::class.java))
-                            finish()
-                        }.show()
+                    handleRevokedSession()
                 }
             }
         }
@@ -195,6 +211,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         buildSingleScreenUi()
+        if (savedInstanceState != null) {
+            savedInstanceState.getString("pending_camera_uri")?.let { pendingCameraUri = Uri.parse(it) }
+            savedInstanceState.getString("pending_camera_file")?.let { pendingCameraFile = java.io.File(it) }
+            val restoredUris = savedInstanceState.getStringArrayList("selected_uris")
+            if (!restoredUris.isNullOrEmpty()) {
+                selectedUris.clear()
+                restoredUris.forEach { selectedUris.add(Uri.parse(it)) }
+                refreshSelectedPhotosUi()
+            }
+        }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val uploadPrefs = getSharedPreferences(UploadForegroundService.PREFS_UPLOAD_STATE, Context.MODE_PRIVATE)
@@ -212,7 +238,47 @@ class MainActivity : AppCompatActivity() {
         checkStorageQuotaStatus()
     }
 
-    private fun applyUploadUiState(msg: String, percent: Int, isDone: Boolean, hasErr: Boolean) {
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingCameraUri?.let { outState.putString("pending_camera_uri", it.toString()) }
+        pendingCameraFile?.let { outState.putString("pending_camera_file", it.absolutePath) }
+        outState.putStringArrayList("selected_uris", ArrayList(selectedUris.map { it.toString() }))
+    }
+
+    private fun applyQuotaBlockedUi(msg: String) {
+        isStorageBlocked = true
+        progressUpload.visibility = View.GONE
+        spinnerUpload.visibility = View.GONE
+        uploadStatusRow.visibility = View.GONE
+        tvStorageBanner.visibility = View.VISIBLE
+        tvStorageBanner.text = msg
+        tvStorageBanner.setBackgroundColor(Color.parseColor("#FEE2E2"))
+        tvStorageBanner.setTextColor(Color.parseColor("#991B1B"))
+        btnUpload.isEnabled = false
+        btnUpload.text = "🔒 PENYIMPANAN PENUH"
+    }
+
+    private fun handleRevokedSession() {
+        getSharedPreferences(LoginActivity.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        getSharedPreferences(UploadForegroundService.PREFS_UPLOAD_STATE, Context.MODE_PRIVATE).edit().clear().apply()
+        if (isFinishing || isDestroyed) return
+        AlertDialog.Builder(this)
+            .setTitle("🔒 Akses Ditutup")
+            .setMessage("Akses HP ini sudah ditutup Admin.")
+            .setCancelable(false)
+            .setPositiveButton("OK") { _, _ ->
+                startActivity(Intent(this, LoginActivity::class.java))
+                finish()
+            }.show()
+    }
+
+    private fun applyUploadUiState(
+        msg: String,
+        percent: Int,
+        isDone: Boolean,
+        hasErr: Boolean,
+        failedUris: ArrayList<String>? = null
+    ) {
         progressUpload.visibility = if (isDone) View.GONE else View.VISIBLE
         if (!isDone) {
             if (percent > 0) {
@@ -231,13 +297,20 @@ class MainActivity : AppCompatActivity() {
             if (hasErr) "#FEF3C7" else if (isDone) "#DCFCE7" else "#EFF6FF",
             12f
         )
-        btnRetryBox.visibility = if (hasErr) View.VISIBLE else View.GONE
+        btnRetryBox.visibility = if (hasErr && !isStorageBlocked) View.VISIBLE else View.GONE
 
         if (isDone) {
-            btnUpload.isEnabled = true
+            btnUpload.isEnabled = !isStorageBlocked
             getSharedPreferences(UploadForegroundService.PREFS_UPLOAD_STATE, Context.MODE_PRIVATE)
-                .edit().remove(UploadForegroundService.KEY_PENDING_DONE_MSG).apply()
-            if (!hasErr) {
+                .edit()
+                .remove(UploadForegroundService.KEY_PENDING_DONE_MSG)
+                .remove(UploadForegroundService.KEY_PENDING_FAILED_URIS)
+                .apply()
+            if (hasErr && !failedUris.isNullOrEmpty()) {
+                selectedUris.clear()
+                failedUris.forEach { selectedUris.add(Uri.parse(it)) }
+                refreshSelectedPhotosUi()
+            } else if (!hasErr) {
                 showCompletionDialogAndReset(msg)
             }
         }
@@ -245,10 +318,24 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncPendingUploadState() {
         val prefs = getSharedPreferences(UploadForegroundService.PREFS_UPLOAD_STATE, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(UploadForegroundService.KEY_PENDING_REVOKED, false)) {
+            prefs.edit().remove(UploadForegroundService.KEY_PENDING_REVOKED).apply()
+            handleRevokedSession()
+            return
+        }
+        val pendingQuotaMsg = prefs.getString(UploadForegroundService.KEY_PENDING_QUOTA_MSG, null)
+        if (!pendingQuotaMsg.isNullOrBlank()) {
+            prefs.edit().remove(UploadForegroundService.KEY_PENDING_QUOTA_MSG).apply()
+            applyQuotaBlockedUi(pendingQuotaMsg)
+            return
+        }
         val pendingMsg = prefs.getString(UploadForegroundService.KEY_PENDING_DONE_MSG, null)
         if (!pendingMsg.isNullOrBlank()) {
             val hasErr = prefs.getBoolean(UploadForegroundService.KEY_PENDING_DONE_ERR, false)
-            applyUploadUiState(pendingMsg, 100, isDone = true, hasErr = hasErr)
+            val failedRaw = prefs.getString(UploadForegroundService.KEY_PENDING_FAILED_URIS, null)
+            val failedList = failedRaw?.split("\n")?.map { it.trim() }?.filter { it.isNotEmpty() }
+                ?.let { ArrayList(it) }
+            applyUploadUiState(pendingMsg, 100, isDone = true, hasErr = hasErr, failedUris = failedList)
             return
         }
         if (prefs.getBoolean(UploadForegroundService.KEY_IS_UPLOADING, false)) {
@@ -257,6 +344,12 @@ class MainActivity : AppCompatActivity() {
             btnUpload.isEnabled = false
             applyUploadUiState(msg, pct, isDone = false, hasErr = false)
             return
+        } else {
+            spinnerUpload.visibility = View.GONE
+            progressUpload.visibility = View.GONE
+            if (!isStorageBlocked) {
+                btnUpload.isEnabled = true
+            }
         }
 
         // Pulihkan antrean foto offline (jika sebelumnya gagal karena sinyal putus & app sempat ditutup)
@@ -266,7 +359,19 @@ class MainActivity : AppCompatActivity() {
             val savedProj = offlinePrefs.getString(UploadForegroundService.KEY_OFFLINE_PROJECT, "") ?: ""
             val savedSub = offlinePrefs.getString(UploadForegroundService.KEY_OFFLINE_SUBFOLDER, "") ?: ""
             val uriList = savedUrisRaw.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-            if (uriList.isNotEmpty()) {
+            val validUris = uriList.filter { uStr ->
+                val u = Uri.parse(uStr)
+                if (u.scheme == "file") {
+                    u.path?.let { java.io.File(it).exists() } == true
+                } else {
+                    try {
+                        contentResolver.openInputStream(u)?.use { true } ?: false
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+            }
+            if (validUris.isNotEmpty()) {
                 if (savedProj.isNotEmpty()) actvProject.setText(savedProj, false)
                 val dateMatch = Regex("""^(\d{2}-\d{2}-\d{4})(?:\s+(.*))?$""").find(savedSub.trim())
                 if (dateMatch != null) {
@@ -275,15 +380,17 @@ class MainActivity : AppCompatActivity() {
                 } else if (savedSub.isNotEmpty()) {
                     etNote.setText(savedSub)
                 }
-                uriList.forEach { selectedUris.add(Uri.parse(it)) }
+                validUris.forEach { selectedUris.add(Uri.parse(it)) }
                 updatePathBanner()
                 refreshSelectedPhotosUi()
                 applyUploadUiState(
-                    "📶 ${uriList.size} foto tertunda saat offline. Tekan KIRIM ULANG saat sinyal stabil.",
+                    "📶 ${validUris.size} foto tertunda saat offline. Tekan KIRIM ULANG saat sinyal stabil.",
                     0,
                     isDone = true,
                     hasErr = true
                 )
+            } else {
+                offlinePrefs.edit().clear().apply()
             }
         }
     }
@@ -332,6 +439,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun stopLocationWarmUp() {
+        locationTimeoutHandler.removeCallbacks(locationTimeoutRunnable)
+        val listener = activeLocationListener ?: return
+        activeLocationListener = null
+        try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            lm.removeUpdates(listener)
+        } catch (_: Exception) {}
+    }
+
     private fun warmUpLocationFix() {
         val hasLocPerm =
             ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
@@ -339,6 +456,7 @@ class MainActivity : AppCompatActivity() {
         if (!hasLocPerm) return
 
         try {
+            stopLocationWarmUp()
             val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
             val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
             var best: Location? = lastCameraLocation
@@ -358,26 +476,29 @@ class MainActivity : AppCompatActivity() {
                 else -> null
             }
             if (activeProvider != null) {
-                lm.requestLocationUpdates(activeProvider, 0L, 0f, object : LocationListener {
+                val listener = object : LocationListener {
                     override fun onLocationChanged(location: Location) {
                         lastCameraLocation = location
-                        try { lm.removeUpdates(this) } catch (_: Exception) {}
+                        stopLocationWarmUp()
                     }
                     override fun onProviderEnabled(provider: String) {}
                     override fun onProviderDisabled(provider: String) {}
                     @Deprecated("Deprecated in Java")
                     override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
-                }, android.os.Looper.getMainLooper())
+                }
+                activeLocationListener = listener
+                lm.requestLocationUpdates(activeProvider, 0L, 0f, listener, Looper.getMainLooper())
+                locationTimeoutHandler.postDelayed(locationTimeoutRunnable, 15_000L)
             }
         } catch (_: Exception) {}
     }
 
     private fun injectExifGpsAndTime(file: java.io.File) {
         try {
-            warmUpLocationFix()
             val exif = ExifInterface(file.absolutePath)
             val loc = lastCameraLocation
-            if (loc != null) {
+            val isLocFresh = loc != null && (System.currentTimeMillis() - loc.time) < 5 * 60 * 1000L
+            if (exif.latLong == null && loc != null && isLocFresh) {
                 exif.setLatLong(loc.latitude, loc.longitude)
             }
             if (exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL).isNullOrBlank()) {
@@ -407,7 +528,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
-        unregisterReceiver(uploadReceiver)
+        stopLocationWarmUp()
+        try { unregisterReceiver(uploadReceiver) } catch (_: Exception) {}
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        stopLocationWarmUp()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -544,11 +671,19 @@ class MainActivity : AppCompatActivity() {
             layoutParams = lp
         }
 
+        actvProject.setOnItemClickListener { _, _, _, _ ->
+            actvProject.dismissDropDown()
+            hideKeyboardAndClearFocus()
+            updatePathBanner()
+        }
+
         actvProject.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 val q = s?.toString()?.trim() ?: ""
-                filterProjectsLocally(q)
+                if (!actvProject.isPerformingCompletion) {
+                    filterProjectsLocally(q)
+                }
                 updatePathBanner()
             }
             override fun afterTextChanged(s: Editable?) {}
@@ -770,14 +905,13 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {}
         }
 
-        val prevLocale = Locale.getDefault()
-        Locale.setDefault(idLocale)
-        val dialog = DatePickerDialog(this, { _, y, m, d ->
-            val formatted = String.format(idLocale, "%02d-%02d-%04d", d, m + 1, y)
+        val cfg = Configuration(resources.configuration).apply { setLocale(idLocale) }
+        val localizedContext = createConfigurationContext(cfg)
+        val dialog = DatePickerDialog(localizedContext, { _, y, m, d ->
+            val formatted = String.format(Locale.US, "%02d-%02d-%04d", d, m + 1, y)
             etDate.setText(formatted)
             updatePathBanner()
         }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH))
-        dialog.setOnDismissListener { Locale.setDefault(prevLocale) }
         dialog.show()
     }
 
@@ -789,93 +923,156 @@ class MainActivity : AppCompatActivity() {
         tvPathBanner.text = "📂 Folder Tujuan: $proj > $sub"
     }
 
+    private fun decodeSmallThumbnail(uri: Uri, targetPx: Int): Bitmap? {
+        val key = uri.toString()
+        if (thumbCache.containsKey(key)) return thumbCache[key]
+        val bmp = try {
+            val optsBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, optsBounds) }
+            var sample = 1
+            val w = optsBounds.outWidth
+            val h = optsBounds.outHeight
+            if (w > 0 && h > 0) {
+                while ((w / sample) > targetPx * 2 && (h / sample) > targetPx * 2) {
+                    sample *= 2
+                }
+            }
+            val optsDecode = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, optsDecode) }
+        } catch (_: Exception) {
+            null
+        }
+        if (thumbCache.size >= 40) {
+            val oldestKey = thumbCache.keys.firstOrNull()
+            if (oldestKey != null) thumbCache.remove(oldestKey)
+        }
+        thumbCache[key] = bmp
+        return bmp
+    }
+
+    private fun updateUploadButtonLabel() {
+        if (isStorageBlocked) {
+            btnUpload.isEnabled = false
+            btnUpload.text = "🔒 PENYIMPANAN PENUH"
+        } else {
+            btnUpload.text = "🚀 KIRIM ${selectedUris.size} FOTO"
+        }
+    }
+
     private fun refreshSelectedPhotosUi() {
+        refreshUiJob?.cancel()
         previewContainer.removeAllViews()
 
         if (selectedUris.isEmpty()) {
             tvPhotoSummary.text = "Belum ada foto dipilih."
             btnPickGallery.text = "🖼️ GALERI"
-            btnUpload.text = "🚀 KIRIM 0 FOTO"
+            updateUploadButtonLabel()
             return
         }
 
-        var withGps = 0
-        var noGps = 0
+        val snapshot = selectedUris.toList()
+        tvPhotoSummary.text = "⏳ Memuat ${snapshot.size} foto..."
+        btnPickGallery.text = "➕ GALERI"
+        updateUploadButtonLabel()
 
-        for (idx in selectedUris.indices) {
-            val uri = selectedUris[idx]
-            val info = ExifBadge.inspect(this, uri)
-            if (info.hasGps) withGps++ else noGps++
-
-            val (fileName, _) = RawFileStreamer.getFileNameAndSize(this, uri)
-            val rowCard = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = roundedBg("#FFFFFF", 14f, "#E2E8F0", 1)
-                elevation = dp(1).toFloat()
-                setPadding(dp(10), dp(10), dp(10), dp(10))
-                val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-                lp.setMargins(0, 0, 0, dp(8))
-                layoutParams = lp
-            }
-
-            val thumb = ImageView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(54), dp(54))
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                background = roundedBg("#E2E8F0", 10f)
-                clipToOutline = true
-                setImageURI(uri)
-            }
-
-            val textCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                setPadding(dp(12), 0, dp(8), 0)
-            }
-
-            val tvName = TextView(this).apply {
-                text = fileName
-                textSize = 13f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.parseColor("#0F172A"))
-                maxLines = 1
-            }
-
-            val tvBadge = TextView(this).apply {
-                text = info.badgeText
-                textSize = 11f
-                setTextColor(
-                    if (info.hasGps) Color.parseColor("#047857") else Color.parseColor("#C2410C")
-                )
-            }
-
-            val btnRemove = Button(this).apply {
-                text = "✕"
-                textSize = 14f
-                background = roundedBg("#FEE2E2", 10f)
-                setTextColor(Color.parseColor("#DC2626"))
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
-                setPadding(0, 0, 0, 0)
-                setOnClickListener {
-                    selectedUris.removeAt(idx)
-                    refreshSelectedPhotosUi()
+        val thumbPx = dp(54)
+        refreshUiJob = lifecycleScope.launch {
+            val items = withContext(Dispatchers.IO) {
+                snapshot.map { uri ->
+                    val key = uri.toString()
+                    val (fileName, info) = metaCache.getOrPut(key) {
+                        val (name, _) = RawFileStreamer.getFileNameAndSize(this@MainActivity, uri)
+                        val exif = ExifBadge.inspect(this@MainActivity, uri)
+                        Pair(name, exif)
+                    }
+                    val bmp = decodeSmallThumbnail(uri, thumbPx)
+                    Triple(uri, Pair(fileName, info), bmp)
                 }
             }
 
-            textCol.addView(tvName)
-            textCol.addView(tvBadge)
-            rowCard.addView(thumb)
-            rowCard.addView(textCol)
-            rowCard.addView(btnRemove)
-            previewContainer.addView(rowCard)
-        }
+            previewContainer.removeAllViews()
+            var withGps = 0
+            var noGps = 0
 
-        tvPhotoSummary.text = "Dipilih ${selectedUris.size} foto:\n📍 Lokasi Ada: $withGps foto\n⚠️ Tanpa Lokasi (Tetap Bisa Kirim): $noGps foto"
-        btnPickGallery.text = "➕ GALERI"
-        btnUpload.text = "🚀 KIRIM ${selectedUris.size} FOTO"
+            for ((uri, meta, bmp) in items) {
+                val (fileName, info) = meta
+                if (info.hasGps) withGps++ else noGps++
+
+                val rowCard = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = roundedBg("#FFFFFF", 14f, "#E2E8F0", 1)
+                    elevation = dp(1).toFloat()
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    val lp = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                    lp.setMargins(0, 0, 0, dp(8))
+                    layoutParams = lp
+                }
+
+                val thumb = ImageView(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(thumbPx, thumbPx)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    background = roundedBg("#E2E8F0", 10f)
+                    clipToOutline = true
+                    if (bmp != null) {
+                        setImageBitmap(bmp)
+                    } else {
+                        setImageResource(android.R.drawable.ic_menu_gallery)
+                    }
+                }
+
+                val textCol = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    setPadding(dp(12), 0, dp(8), 0)
+                }
+
+                val tvName = TextView(this@MainActivity).apply {
+                    text = fileName
+                    textSize = 13f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#0F172A"))
+                    maxLines = 1
+                }
+
+                val tvBadge = TextView(this@MainActivity).apply {
+                    text = info.badgeText
+                    textSize = 11f
+                    setTextColor(
+                        if (info.hasGps) Color.parseColor("#047857") else Color.parseColor("#C2410C")
+                    )
+                }
+
+                val btnRemove = Button(this@MainActivity).apply {
+                    text = "✕"
+                    textSize = 14f
+                    background = roundedBg("#FEE2E2", 10f)
+                    setTextColor(Color.parseColor("#DC2626"))
+                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+                    setPadding(0, 0, 0, 0)
+                    setOnClickListener {
+                        selectedUris.removeAll { it.toString() == uri.toString() }
+                        refreshSelectedPhotosUi()
+                    }
+                }
+
+                textCol.addView(tvName)
+                textCol.addView(tvBadge)
+                rowCard.addView(thumb)
+                rowCard.addView(textCol)
+                rowCard.addView(btnRemove)
+                previewContainer.addView(rowCard)
+            }
+
+            tvPhotoSummary.text = "Dipilih ${selectedUris.size} foto:\n📍 Lokasi Ada: $withGps foto\n⚠️ Tanpa Lokasi (Tetap Bisa Kirim): $noGps foto"
+            updateUploadButtonLabel()
+        }
     }
 
     private fun showCompletionDialogAndReset(msg: String) {
@@ -928,7 +1125,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadActiveProjectsOnce() {
-        CoroutineScope(Dispatchers.IO).launch {
+        lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val url = RawFileStreamer.getGasUrl(this@MainActivity)
                 val names = mutableListOf<String>()
@@ -941,8 +1138,14 @@ class MainActivity : AppCompatActivity() {
                     .url(url)
                     .post(payloadLight.toString().toRequestBody("text/plain;charset=utf-8".toMediaType()))
                     .build()
-                val respLight = RawFileStreamer.httpClient.newCall(reqLight).execute().body?.string() ?: "{}"
-                val jsonLight = JSONObject(respLight)
+                val jsonLight = RawFileStreamer.httpClient.newCall(reqLight).execute().use { resp ->
+                    JSONObject(resp.body?.string() ?: "{}")
+                }
+                val lightCode = jsonLight.optString("code")
+                if (lightCode == "TOKEN_REVOKED" || lightCode == "UNAUTHORIZED") {
+                    withContext(Dispatchers.Main) { handleRevokedSession() }
+                    return@launch
+                }
 
                 if (jsonLight.optString("status") == "success" && jsonLight.has("projectNames")) {
                     val arr = jsonLight.getJSONArray("projectNames")
@@ -962,8 +1165,14 @@ class MainActivity : AppCompatActivity() {
                         .url(url)
                         .post(payloadFallback.toString().toRequestBody("text/plain;charset=utf-8".toMediaType()))
                         .build()
-                    val respFallback = RawFileStreamer.httpClient.newCall(reqFallback).execute().body?.string() ?: "{}"
-                    val jsonFallback = JSONObject(respFallback)
+                    val jsonFallback = RawFileStreamer.httpClient.newCall(reqFallback).execute().use { resp ->
+                        JSONObject(resp.body?.string() ?: "{}")
+                    }
+                    val fbCode = jsonFallback.optString("code")
+                    if (fbCode == "TOKEN_REVOKED" || fbCode == "UNAUTHORIZED") {
+                        withContext(Dispatchers.Main) { handleRevokedSession() }
+                        return@launch
+                    }
                     if (jsonFallback.optString("status") == "success" && jsonFallback.has("projects")) {
                         val arr = jsonFallback.getJSONArray("projects")
                         for (i in 0 until arr.length()) {
@@ -1033,8 +1242,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkAndShowFriendlyPermissionIntro() {
-        val missing = getRequiredPermissions().filter {
-            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        val hasPartialMedia = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+        val missing = getRequiredPermissions().filter { perm ->
+            if (perm == Manifest.permission.READ_MEDIA_IMAGES && hasPartialMedia) return@filter false
+            ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isNotEmpty()) {
             AlertDialog.Builder(this)
@@ -1084,7 +1296,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkStorageQuotaStatus() {
-        CoroutineScope(Dispatchers.IO).launch {
+        lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val payload = JSONObject().apply {
                     put("action", "GET_STORAGE_STATUS")
@@ -1094,8 +1306,14 @@ class MainActivity : AppCompatActivity() {
                     .url(RawFileStreamer.getGasUrl(this@MainActivity))
                     .post(payload.toString().toRequestBody("text/plain;charset=utf-8".toMediaType()))
                     .build()
-                val respStr = RawFileStreamer.httpClient.newCall(req).execute().body?.string() ?: "{}"
-                val json = JSONObject(respStr)
+                val json = RawFileStreamer.httpClient.newCall(req).execute().use { resp ->
+                    JSONObject(resp.body?.string() ?: "{}")
+                }
+                val code = json.optString("code")
+                if (code == "TOKEN_REVOKED" || code == "UNAUTHORIZED") {
+                    withContext(Dispatchers.Main) { handleRevokedSession() }
+                    return@launch
+                }
                 if (json.optString("status") == "success" && json.has("storage")) {
                     val st = json.getJSONObject("storage")
                     val allowed = st.optBoolean("allowed", true)
@@ -1106,15 +1324,12 @@ class MainActivity : AppCompatActivity() {
 
                     withContext(Dispatchers.Main) {
                         if (!allowed || pct >= 100) {
-                            tvStorageBanner.visibility = View.VISIBLE
-                            tvStorageBanner.text = msg.ifEmpty { "🚫 Penyimpanan kantor sudah penuh (${String.format("%.2f", usedGb)} GB / $limitGb GB). Hubungi Admin." }
-                            tvStorageBanner.setBackgroundColor(Color.parseColor("#FEE2E2"))
-                            tvStorageBanner.setTextColor(Color.parseColor("#991B1B"))
-                            btnUpload.isEnabled = false
-                            btnUpload.text = "🔒 PENYIMPANAN PENUH"
+                            applyQuotaBlockedUi(
+                                msg.ifEmpty { "🚫 Penyimpanan kantor sudah penuh (${String.format(Locale.US, "%.2f", usedGb)} GB / $limitGb GB). Hubungi Admin." }
+                            )
                         } else if (pct >= 85) {
                             tvStorageBanner.visibility = View.VISIBLE
-                            tvStorageBanner.text = "⚠️ Penyimpanan hampir penuh (${String.format("%.2f", usedGb)} GB / $limitGb GB). Beritahu Admin kantor."
+                            tvStorageBanner.text = "⚠️ Penyimpanan hampir penuh (${String.format(Locale.US, "%.2f", usedGb)} GB / $limitGb GB). Beritahu Admin kantor."
                             tvStorageBanner.setBackgroundColor(Color.parseColor("#FEF3C7"))
                             tvStorageBanner.setTextColor(Color.parseColor("#92400E"))
                         }

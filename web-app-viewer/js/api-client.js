@@ -5,6 +5,16 @@
 
 const GAS_WEB_APP_URL = localStorage.getItem('gas_api_url') || 'https://script.google.com/macros/s/AKfycbwLnNIv3_3vR-1vq0qejIcUlKcEF7xVKW9prFE7_4fyCJd29vyLNS1X8UfqkFd7nCtm/exec';
 
+function escapeHtml(str) {
+  return String(str == null ? '' : str).replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[ch]));
+}
+
 const SessionState = {
   get authToken() {
     return localStorage.getItem('dokproyek_auth_token') || '';
@@ -62,14 +72,24 @@ async function callGasApi(action, payload = {}) {
       body: JSON.stringify(body)
     });
 
-    const data = await res.json();
+    if (!res.ok) {
+      return { status: 'error', code: 'HTTP_ERROR', message: `Server mengembalikan error (${res.status}). Coba lagi nanti.` };
+    }
+
+    let data;
+    try {
+      data = await res.json();
+    } catch {
+      return { status: 'error', code: 'INVALID_RESPONSE', message: 'Respons server tidak valid. Pastikan koneksi stabil.' };
+    }
+
     if (data.status === 'error' && data.code === 'WEB_SUBSCRIPTION_SUSPENDED') {
       if (window.App && typeof window.App.showWebSuspendedLock === 'function') {
         window.App.showWebSuspendedLock(data.message, data.storage?.vendorContactWa);
       }
       return data;
     }
-    if (data.status === 'error' && (data.code === 'TOKEN_REVOKED' || data.code === 'UNAUTHORIZED')) {
+    if (action !== 'LOGIN' && data.status === 'error' && (data.code === 'TOKEN_REVOKED' || data.code === 'UNAUTHORIZED')) {
       SessionState.clear();
       if (typeof UiFeedback !== 'undefined') {
         await UiFeedback.alert(data.message || 'Sesi berakhir atau akses telah dicabut Admin.', 'Sesi Berakhir');
@@ -79,6 +99,8 @@ async function callGasApi(action, payload = {}) {
       window.location.reload();
     }
     return data;
+  } catch (err) {
+    return { status: 'error', code: 'NETWORK_ERROR', message: err?.message || 'Gagal terhubung ke server.' };
   } finally {
     if (!silent && typeof UiFeedback !== 'undefined') {
       UiFeedback.hideLoading();

@@ -14,6 +14,13 @@ const LightboxWorkstation = {
   startX: 0,
   startY: 0,
   blobCache: {},
+  blobCacheKeys: [],
+  MAX_BLOB_CACHE: 24,
+
+  clearCache() {
+    this.blobCache = {};
+    this.blobCacheKeys = [];
+  },
 
   async fetchPhotoDataUrl(photo, silent = false) {
     if (!photo) return '';
@@ -25,6 +32,13 @@ const LightboxWorkstation = {
     });
     if (res.status === 'success' && res.base64Data) {
       const dataUrl = `data:${res.mimeType || 'image/jpeg'};base64,${res.base64Data}`;
+      if (!this.blobCache[photo.id]) {
+        this.blobCacheKeys.push(photo.id);
+        if (this.blobCacheKeys.length > this.MAX_BLOB_CACHE) {
+          const oldest = this.blobCacheKeys.shift();
+          delete this.blobCache[oldest];
+        }
+      }
       this.blobCache[photo.id] = dataUrl;
       return dataUrl;
     }
@@ -336,6 +350,9 @@ const LightboxWorkstation = {
     document.getElementById('compare-left-label').textContent = `⏳ Memuat ${twoPhotos[0].name}...`;
     document.getElementById('compare-right-label').textContent = `⏳ Memuat ${twoPhotos[1].name}...`;
     modal.classList.remove('hidden');
+    if (window.App && typeof window.App.pushHistoryState === 'function') {
+      window.App.pushHistoryState('modal');
+    }
 
     const [leftUrl, rightUrl] = await Promise.all([
       this.fetchPhotoDataUrl(twoPhotos[0]),

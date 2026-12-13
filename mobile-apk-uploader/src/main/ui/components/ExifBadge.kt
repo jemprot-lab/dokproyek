@@ -27,8 +27,14 @@ object ExifBadge {
                 uri
             }
 
-            context.contentResolver.openInputStream(targetUri)?.use { stream ->
-                val exif = ExifInterface(stream)
+            val stream = try {
+                context.contentResolver.openInputStream(targetUri)
+            } catch (_: Exception) {
+                null
+            } ?: context.contentResolver.openInputStream(uri)
+
+            stream?.use { input ->
+                val exif = ExifInterface(input)
                 val latLong = exif.latLong
                 val dateOrig = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
                 val hasGps = latLong != null && latLong.size == 2

@@ -253,13 +253,29 @@ function handleManageUsers(payload) {
 }
 
 /**
- * Parse tanggal format "DD-MM-YYYY HH:mm" (WIB) menjadi Date object.
+ * Parse tanggal format "DD-MM-YYYY HH:mm" (WIB), "DD-MM-YYYY", ISO, atau Date object dari Sheets.
  */
-function parseWibDateTime(str) {
-  var match = String(str || '').trim().match(/^(\d{2})-(\d{2})-(\d{4})\s+(\d{2}):(\d{2})$/);
-  if (!match) return null;
-  var iso = match[3] + '-' + match[2] + '-' + match[1] + 'T' + match[4] + ':' + match[5] + ':00+07:00';
-  return new Date(iso);
+function parseWibDateTime(val) {
+  if (!val) return null;
+  if (val instanceof Date) {
+    return isNaN(val.getTime()) ? null : val;
+  }
+  var str = String(val).trim();
+  if (!str) return null;
+  var match = str.match(/^(\d{1,2})-(\d{1,2})-(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+  if (match) {
+    var dd = String(match[1]).padStart(2, '0');
+    var mm = String(match[2]).padStart(2, '0');
+    var yyyy = match[3];
+    var hh = match[4] !== undefined ? String(match[4]).padStart(2, '0') : '23';
+    var mi = match[5] !== undefined ? String(match[5]).padStart(2, '0') : '59';
+    var ss = match[6] !== undefined ? String(match[6]).padStart(2, '0') : '59';
+    var iso = yyyy + '-' + mm + '-' + dd + 'T' + hh + ':' + mi + ':' + ss + '+07:00';
+    var parsed = new Date(iso);
+    return isNaN(parsed.getTime()) ? null : parsed;
+  }
+  var fallback = new Date(str);
+  return isNaN(fallback.getTime()) ? null : fallback;
 }
 
 /**
@@ -285,10 +301,16 @@ function validateMagicToken(token, incrementView) {
       return { valid: false, message: 'Tautan ini telah dimatikan oleh Admin.' };
     }
 
+    var hasExpiry = link.Expiry_Date !== null && link.Expiry_Date !== undefined && String(link.Expiry_Date).trim() !== '';
     var expDate = parseWibDateTime(link.Expiry_Date);
+    if (hasExpiry && !expDate) {
+      return { valid: false, message: 'Format masa berlaku tautan tidak valid. Hubungi Admin.' };
+    }
     if (expDate && new Date().getTime() > expDate.getTime()) {
-      sheet.getRange(link._rowIndex, 7).setValue('EXPIRED');
-      return { valid: false, message: 'Masa berlaku tautan sudah habis pada ' + link.Expiry_Date + ' WIB.' };
+      if (String(link.Status).toUpperCase() !== 'EXPIRED') {
+        sheet.getRange(link._rowIndex, 7).setValue('EXPIRED');
+      }
+      return { valid: false, message: 'Masa berlaku tautan sudah habis pada ' + formatWibDateTimeStr(link.Expiry_Date) + ' WIB.' };
     }
 
     if (String(link.Status).toUpperCase() !== 'ACTIVE') {
@@ -374,7 +396,7 @@ function handleManageMagicLink(payload) {
       var nowMs = new Date().getTime();
       var list = rows.map(function (r) {
         var exp = parseWibDateTime(r.Expiry_Date);
-        if (r.Status === 'ACTIVE' && exp && nowMs > exp.getTime()) {
+        if (String(r.Status).toUpperCase() === 'ACTIVE' && exp && nowMs > exp.getTime()) {
           sheet.getRange(r._rowIndex, 7).setValue('EXPIRED');
           r.Status = 'EXPIRED';
         }
@@ -391,7 +413,9 @@ function handleManageMagicLink(payload) {
       var expiry = String(payload.expiryDate || '').trim();
       var created = Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'dd-MM-yyyy HH:mm');
 
-      sheet.appendRow([token, label, allowedIds, filter, created, expiry, 'ACTIVE', 0]);
+      var newRowIdx = sheet.getLastRow() + 1;
+      sheet.getRange(newRowIdx, 5, 1, 2).setNumberFormat('@');
+      sheet.getRange(newRowIdx, 1, 1, 8).setValues([[token, label, allowedIds, filter, created, expiry, 'ACTIVE', 0]]);
       appendAuditLog(auth.user.Username, 'LINK_CREATE', label, 'Proyek: ' + allowedIds + ' | Exp: ' + expiry);
 
       var createdRow = {

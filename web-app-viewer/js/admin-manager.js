@@ -24,6 +24,9 @@ const AdminManager = {
     const searchEl = document.getElementById('magic-project-search');
     if (searchEl) searchEl.value = '';
     document.getElementById('magic-link-modal').classList.remove('hidden');
+    if (window.App && typeof window.App.pushHistoryState === 'function') {
+      window.App.pushHistoryState('modal');
+    }
     this.switchMagicTab('create');
     this.renderMagicProjectCheckboxes();
     this.setQuickExpiryDays(7);
@@ -139,7 +142,7 @@ const AdminManager = {
               <label class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-amber-50 cursor-pointer text-xs">
                 <span class="flex items-center gap-2 min-w-0">
                   <input type="checkbox" ${subChecked ? 'checked' : ''} onchange="AdminManager.toggleMagicSubFolder('${p.folderId}', '${s.subId}', this.checked)" class="w-3.5 h-3.5 accent-amber-500 shrink-0">
-                  <span class="truncate text-slate-700">📂 ${s.subName}</span>
+                  <span class="truncate text-slate-700">📂 ${escapeHtml(s.subName)}</span>
                 </span>
                 <span class="text-[11px] text-slate-400 shrink-0">${s.count || 0} foto</span>
               </label>
@@ -155,7 +158,7 @@ const AdminManager = {
               <button type="button" onclick="AdminManager.toggleMagicProjectExpand('${p.folderId}')" class="w-6 h-6 rounded-md bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-600 shrink-0">${isExpanded ? '▾' : '▸'}</button>
               <label class="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
                 <input id="magic-proj-cb-${p.folderId}" type="checkbox" ${isProjChecked ? 'checked' : ''} onchange="AdminManager.toggleMagicProject('${p.folderId}', this.checked)" class="w-4 h-4 accent-amber-500 shrink-0">
-                <span class="text-sm font-semibold text-slate-800 truncate">${p.projectName}</span>
+                <span class="text-sm font-semibold text-slate-800 truncate">${escapeHtml(p.projectName)}</span>
               </label>
             </div>
             <button type="button" onclick="AdminManager.toggleMagicProjectExpand('${p.folderId}')" class="text-[11px] font-semibold text-slate-500 hover:text-amber-700 shrink-0">
@@ -221,7 +224,9 @@ const AdminManager = {
 
     if (res.status === 'success') {
       document.getElementById('magic-label-input').value = '';
-      await this.loadMagicLinks();
+      this.selectedMagicProjectIds.clear();
+      this.selectedMagicSubIds.clear();
+      this.renderMagicProjectCheckboxes();
       this.switchMagicTab('list');
       if (await UiFeedback.confirm('Magic Link berhasil dibuat! Langsung kirim ke WhatsApp sekarang?', 'Magic Link Siap')) {
         ExportEngine.shareToWhatsApp(res.magicLink.whatsappMessageTemplate);
@@ -248,14 +253,14 @@ const AdminManager = {
     if (!tbody) return;
 
     const filtered = this.magicLinks.filter((l) =>
-      l.labelPenerima.toLowerCase().includes(q) ||
-      l.allowedProjectNames.join(' ').toLowerCase().includes(q)
+      String(l.labelPenerima || '').toLowerCase().includes(q) ||
+      (l.allowedProjectNames || []).join(' ').toLowerCase().includes(q)
     );
 
     tbody.innerHTML = filtered.map((l) => {
       const badge = l.status === 'ACTIVE'
         ? '<span class="px-2 py-0.5 text-xs font-bold rounded-full bg-emerald-100 text-emerald-700">🟢 ACTIVE</span>'
-        : `<span class="px-2 py-0.5 text-xs font-bold rounded-full bg-red-100 text-red-700">🔴 ${l.status}</span>`;
+        : `<span class="px-2 py-0.5 text-xs font-bold rounded-full bg-red-100 text-red-700">🔴 ${escapeHtml(l.status)}</span>`;
 
       const actions = l.status === 'ACTIVE'
         ? `
@@ -268,14 +273,14 @@ const AdminManager = {
       return `
         <tr class="border-b border-slate-200">
           <td class="p-3 align-top">
-            <div class="font-bold text-slate-900">${l.labelPenerima}</div>
-            <div class="text-xs text-slate-500">Filter: ${l.photoFilter === 'STARRED_ONLY' ? '⭐ Favorit' : 'Semua Foto'} • 👁️ ${l.viewCount}x</div>
+            <div class="font-bold text-slate-900">${escapeHtml(l.labelPenerima)}</div>
+            <div class="text-xs text-slate-500">Filter: ${l.photoFilter === 'STARRED_ONLY' ? '⭐ Favorit' : 'Semua Foto'} • 👁️ ${Number(l.viewCount || 0)}x</div>
           </td>
           <td class="p-3 align-top text-xs text-slate-700">
-            ${l.allowedProjectNames.map((n) => `<div>• ${n}</div>`).join('')}
+            ${(l.allowedProjectNames || []).map((n) => `<div>• ${escapeHtml(n)}</div>`).join('')}
           </td>
           <td class="p-3 align-top text-xs">
-            <div class="font-mono-code text-slate-800">${l.expiryDate}</div>
+            <div class="font-mono-code text-slate-800">${escapeHtml(l.expiryDate)}</div>
             <div class="mt-1">${badge}</div>
           </td>
           <td class="p-3 align-top flex flex-wrap gap-1.5">${actions}</td>
@@ -292,19 +297,30 @@ const AdminManager = {
   async copyMagicUrl(token) {
     const item = this.magicLinks.find((l) => l.token === token);
     if (!item) return;
-    await navigator.clipboard.writeText(item.fullUrl);
-    UiFeedback.toast('Tautan Magic Link berhasil disalin!', 'success');
+    try {
+      await navigator.clipboard.writeText(item.fullUrl);
+      UiFeedback.toast('Tautan Magic Link berhasil disalin!', 'success');
+    } catch {
+      await UiFeedback.alert(item.fullUrl, 'Salin Tautan Secara Manual');
+    }
   },
 
   async revokeMagicLink(token) {
     if (!await UiFeedback.confirm('Matikan akses Magic Link ini sekarang?', 'Matikan Magic Link')) return;
-    await callGasApi('MANAGE_MAGIC_LINK', { subAction: 'REVOKE', token });
-    UiFeedback.toast('Magic Link dimatikan.', 'info');
+    const res = await callGasApi('MANAGE_MAGIC_LINK', { subAction: 'REVOKE', token });
+    if (res.status === 'success') {
+      UiFeedback.toast('Magic Link dimatikan.', 'info');
+    } else {
+      await UiFeedback.alert(res.message || 'Gagal mematikan Magic Link.', 'Gagal');
+    }
     await this.loadMagicLinks();
   },
 
   async deleteMagicLog(token) {
-    await callGasApi('MANAGE_MAGIC_LINK', { subAction: 'DELETE_LOG', token });
+    const res = await callGasApi('MANAGE_MAGIC_LINK', { subAction: 'DELETE_LOG', token });
+    if (res.status !== 'success') {
+      await UiFeedback.alert(res.message || 'Gagal menghapus log Magic Link.', 'Gagal');
+    }
     await this.loadMagicLinks();
   },
 
@@ -313,6 +329,9 @@ const AdminManager = {
   // ========================
   async openUsersModal() {
     document.getElementById('users-modal').classList.remove('hidden');
+    if (window.App && typeof window.App.pushHistoryState === 'function') {
+      window.App.pushHistoryState('modal');
+    }
     await this.loadUsers();
   },
 
@@ -333,25 +352,25 @@ const AdminManager = {
         : '<span class="px-2 py-0.5 text-xs font-bold rounded-full bg-red-100 text-red-700">🔒 REVOKED</span>';
 
       const toggleBtn = u.status === 'ACTIVE'
-        ? `<button onclick="AdminManager.revokeUserAuth('${u.userId}', '${u.username}')" class="px-2.5 py-1.5 text-xs font-semibold bg-red-600 text-white rounded-lg hover:bg-red-700">🛑 Cabut Akses</button>`
+        ? `<button onclick="AdminManager.revokeUserAuth('${u.userId}')" class="px-2.5 py-1.5 text-xs font-semibold bg-red-600 text-white rounded-lg hover:bg-red-700">🛑 Cabut Akses</button>`
         : `<button onclick="AdminManager.activateUserAuth('${u.userId}')" class="px-2.5 py-1.5 text-xs font-semibold bg-emerald-600 text-white rounded-lg hover:bg-emerald-700">✅ Aktifkan</button>`;
 
       const resetLabel = u.role === 'UPLOADER' ? '🔑 Reset PIN' : '🔑 Reset Password';
       const unlockBtn =
         u.role === 'UPLOADER' && u.isDeviceLocked
-          ? `<button onclick="AdminManager.unlockUserDevice('${u.userId}', '${u.username}')" class="px-2.5 py-1.5 text-xs font-semibold bg-sky-600 text-white rounded-lg hover:bg-sky-700">🔓 Buka HP</button>`
+          ? `<button onclick="AdminManager.unlockUserDevice('${u.userId}')" class="px-2.5 py-1.5 text-xs font-semibold bg-sky-600 text-white rounded-lg hover:bg-sky-700">🔓 Buka HP</button>`
           : '';
 
       return `
         <tr class="border-b border-slate-200">
-          <td class="p-3 font-bold text-slate-900">${u.username}</td>
-          <td class="p-3 text-xs font-semibold text-slate-600">${u.role}</td>
+          <td class="p-3 font-bold text-slate-900">${escapeHtml(u.username)}</td>
+          <td class="p-3 text-xs font-semibold text-slate-600">${escapeHtml(u.role)}</td>
           <td class="p-3">${badge}</td>
           <td class="p-3 flex flex-wrap gap-1.5">
             ${toggleBtn}
             ${unlockBtn}
-            <button onclick="AdminManager.resetUserPin('${u.userId}', '${u.username}', '${u.role}')" class="px-2.5 py-1.5 text-xs font-semibold bg-amber-500 text-slate-900 rounded-lg hover:bg-amber-600">${resetLabel}</button>
-            <button onclick="AdminManager.deleteUser('${u.userId}', '${u.username}')" class="px-2.5 py-1.5 text-xs font-semibold bg-slate-200 text-slate-700 rounded-lg hover:bg-slate-300">🗑️</button>
+            <button onclick="AdminManager.resetUserPin('${u.userId}')" class="px-2.5 py-1.5 text-xs font-semibold bg-amber-500 text-slate-900 rounded-lg hover:bg-amber-600">${resetLabel}</button>
+            <button onclick="AdminManager.deleteUser('${u.userId}')" class="px-2.5 py-1.5 text-xs font-semibold bg-slate-200 text-slate-700 rounded-lg hover:bg-slate-300">🗑️</button>
           </td>
         </tr>
       `;
@@ -412,20 +431,32 @@ const AdminManager = {
     }
   },
 
-  async revokeUserAuth(userId, username) {
+  async revokeUserAuth(userId) {
+    const u = this.usersList.find((x) => x.userId === userId);
+    const username = u?.username || userId;
     if (!await UiFeedback.confirm(`Cabut otentikasi ${username}? HP mandor tersebut tidak akan bisa upload lagi.`, 'Cabut Akses')) return;
-    await callGasApi('MANAGE_USERS', { subAction: 'REVOKE_AUTH', targetUserId: userId });
-    UiFeedback.toast(`Akses ${username} dicabut.`, 'info');
+    const res = await callGasApi('MANAGE_USERS', { subAction: 'REVOKE_AUTH', targetUserId: userId });
+    if (res.status === 'success') {
+      UiFeedback.toast(`Akses ${username} dicabut.`, 'info');
+    } else {
+      await UiFeedback.alert(res.message || 'Gagal mencabut akses.', 'Gagal');
+    }
     await this.loadUsers();
   },
 
   async activateUserAuth(userId) {
-    await callGasApi('MANAGE_USERS', { subAction: 'ACTIVATE_AUTH', targetUserId: userId });
-    UiFeedback.toast('Akun diaktifkan kembali.', 'success');
+    const res = await callGasApi('MANAGE_USERS', { subAction: 'ACTIVATE_AUTH', targetUserId: userId });
+    if (res.status === 'success') {
+      UiFeedback.toast('Akun diaktifkan kembali.', 'success');
+    } else {
+      await UiFeedback.alert(res.message || 'Gagal mengaktifkan akun.', 'Gagal');
+    }
     await this.loadUsers();
   },
 
-  async unlockUserDevice(userId, username) {
+  async unlockUserDevice(userId) {
+    const u = this.usersList.find((x) => x.userId === userId);
+    const username = u?.username || userId;
     if (!await UiFeedback.confirm(`Buka kunci perangkat HP untuk ${username}?\n\nSetelah dibuka, akun bisa login di HP baru (HP lama otomatis keluar).`, 'Buka Kunci HP')) return;
     const res = await callGasApi('MANAGE_USERS', { subAction: 'UNLOCK_DEVICE', targetUserId: userId });
     if (res.status === 'success') {
@@ -436,8 +467,11 @@ const AdminManager = {
     await this.loadUsers();
   },
 
-  async resetUserPin(userId, username, role) {
-    const isUploader = String(role || 'UPLOADER').toUpperCase() === 'UPLOADER';
+  async resetUserPin(userId) {
+    const u = this.usersList.find((x) => x.userId === userId);
+    const username = u?.username || userId;
+    const role = u?.role || 'UPLOADER';
+    const isUploader = String(role).toUpperCase() === 'UPLOADER';
     const label = isUploader ? 'PIN 6 digit' : 'Password (min. 6 karakter)';
     const title = isUploader ? 'Reset PIN' : 'Reset Password';
     const newSecret = await UiFeedback.prompt(`Masukkan ${label} baru untuk ${username}:`, '', title);
@@ -451,12 +485,18 @@ const AdminManager = {
       UiFeedback.toast('Password akun Web App minimal 6 karakter.', 'warning');
       return;
     }
-    await callGasApi('MANAGE_USERS', { subAction: 'RESET_PASSWORD', targetUserId: userId, password: trimmed });
-    await UiFeedback.alert(`${isUploader ? 'PIN' : 'Password'} berhasil direset. Perangkat lama otomatis keluar.`, title + ' Berhasil');
+    const res = await callGasApi('MANAGE_USERS', { subAction: 'RESET_PASSWORD', targetUserId: userId, password: trimmed });
+    if (res.status === 'success') {
+      await UiFeedback.alert(`${isUploader ? 'PIN' : 'Password'} berhasil direset. Perangkat lama otomatis keluar.`, title + ' Berhasil');
+    } else {
+      await UiFeedback.alert(res.message || 'Gagal mereset kredensial.', 'Gagal');
+    }
     await this.loadUsers();
   },
 
-  async deleteUser(userId, username) {
+  async deleteUser(userId) {
+    const u = this.usersList.find((x) => x.userId === userId);
+    const username = u?.username || userId;
     if (!await UiFeedback.confirm(`Hapus permanen akun ${username}?`, 'Hapus Akun')) return;
     const res = await callGasApi('MANAGE_USERS', { subAction: 'DELETE_USER', targetUserId: userId });
     if (res.status !== 'success') await UiFeedback.alert(res.message, 'Gagal');
@@ -585,7 +625,7 @@ const AdminManager = {
 
     const res = await callGasApi('GET_AUDIT_LOGS', { limit: 60 });
     if (res.status !== 'success') {
-      tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-red-500">${res.message || 'Gagal memuat log.'}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-red-500">${escapeHtml(res.message || 'Gagal memuat log.')}</td></tr>`;
       return;
     }
 
